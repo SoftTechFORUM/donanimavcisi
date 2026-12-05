@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DonanımAvcısı — Teknoloji Forumu</title>
+<meta name="description" content="Donanım, yazılım ve teknoloji üzerine herkesin konu açabildiği topluluk forumu.">
+<meta name="theme-color" content="#0a0610">
+<link rel="icon" type="image/png" href="images/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#/"><img class="brand-logo" src="images/logo.png" alt="">Donanım<span>Avcısı</span></a>
+    <nav class="nav" id="nav" aria-label="Ana menü">
+      <a href="#/" data-nav="home">Forum</a>
+      <a href="#/sayfa/teknoloji" data-nav="teknoloji">Teknoloji</a>
+    </nav>
+    <form class="search" id="searchForm" role="search">
+      <span class="sr">Konu ara</span>
+      <input id="q" type="search" placeholder="Konu ara..." autocomplete="off">
+    </form>
+    <div class="authbox" id="authbox"></div>
+    <button class="btn primary newbtn" data-act="new-topic">+ Yeni konu</button>
+  </div>
+</header>
+<main class="wrap" id="app"></main>
+<footer class="foot"><div class="wrap" id="foot"></div></footer>
+<div class="modal" id="modal" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="backend.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
