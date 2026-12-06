@@ -41,6 +41,14 @@ function compressImageFile(file, maxW, maxH, quality, maxChars) {
   });
 }
 
+function saveErrorText(e, fallback) {
+  const msg = String((e && e.message) || "");
+  if ((e && e.code === "permission-denied") || /permission|insufficient/i.test(msg)) {
+    return "Kaydedilemedi: Firestore kuralları güncel değil. Console → Firestore → Rules bölümüne firebase-rules.txt içeriğini yapıştırıp Publish et.";
+  }
+  return msg || fallback;
+}
+
 // Uzun basma / sağ tık menüsü uygulamadan dışarı çıkış yolu açıyordu; form alanları hariç engelle
 document.addEventListener("contextmenu", (e) => {
   if (e.target.closest("input, textarea, [contenteditable='true']")) return;
@@ -1243,7 +1251,7 @@ function renderCps() {
       } catch (e) {
         if (currentView.name !== "cps" || duration !== sec) return;
         const saveEl = document.getElementById("cpsSave");
-        if (saveEl) saveEl.textContent = e.message || "Kaydedilemedi.";
+        if (saveEl) saveEl.textContent = saveErrorText(e, "Kaydedilemedi.");
       }
     }
   }
@@ -1555,7 +1563,7 @@ function renderSettings() {
       renderAuthBox();
       toast("Profil güncellendi.");
     } catch (e) {
-      toast(e.message || "Profil kaydedilemedi.", true);
+      toast(saveErrorText(e, "Profil kaydedilemedi."), true);
     } finally { btn.disabled = false; }
   });
 }
