@@ -29,9 +29,13 @@ function compressImageFile(file, maxW, maxH, quality, maxChars) {
       ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       let out = "";
+      // WebP üretemeyen tarayıcılarda (eski Safari) JPEG'e düş.
       for (const q of [quality, Math.max(0.55, quality - 0.12), 0.55, 0.45]) {
-        out = canvas.toDataURL("image/webp", q);
-        if (out.length <= maxChars) break;
+        const webp = canvas.toDataURL("image/webp", q);
+        const jpeg = canvas.toDataURL("image/jpeg", q);
+        const best = webp.length <= jpeg.length ? webp : jpeg;
+        if (best.length <= maxChars) { out = best; break; }
+        if (!out || best.length < out.length) out = best;
       }
       if (out.length > maxChars) return reject(new Error("Görsel sıkıştırılamadı; daha küçük bir dosya dene."));
       resolve(out);
@@ -49,8 +53,9 @@ function saveErrorText(e, fallback) {
   return msg || fallback;
 }
 
-// Uzun basma / sağ tık menüsü uygulamadan dışarı çıkış yolu açıyordu; form alanları hariç engelle
+// Mobilde uzun basma menüsünü engelle; masaüstünde sağ tık çalışmaya devam etsin.
 document.addEventListener("contextmenu", (e) => {
+  if (!isCoarsePointer()) return;
   if (e.target.closest("input, textarea, [contenteditable='true']")) return;
   e.preventDefault();
 });
@@ -203,6 +208,7 @@ let replyUnsub = null;
 let replyTopicId = null;
 let toastTimer = null;
 let cpsRun = null;
+let cpsBoardSeq = 0;
 
 /* ==================== yardımcılar ==================== */
 const catName = id => (state.cats.find(c => c.id === id) || {}).name || "Bilinmeyen bölüm";
@@ -384,7 +390,10 @@ function applySite() {
       const last = words.pop();
       brand.innerHTML = logoHtml + esc(words.join(" ")) + ' <span>' + esc(last) + "</span>";
     } else {
-      brand.innerHTML = logoHtml + esc(SITE.title);
+      const camel = String(SITE.title).trim().match(/^(.+?)([A-ZÇĞİÖŞÜ][a-zçğıöşü]+)$/);
+      brand.innerHTML = camel
+        ? logoHtml + esc(camel[1]) + '<span>' + esc(camel[2]) + "</span>"
+        : logoHtml + esc(SITE.title);
     }
   }
   const meta = document.querySelector('meta[name="description"]');
@@ -433,21 +442,25 @@ async function boot() {
   state.configIncomplete = !!backend.configIncomplete;
   renderBanners();
 
+  const watchErr = () => syncDataError();
   backend.watchConfig(c => {
     Object.assign(SITE, c || {});
     applySite();
     if (ready && (currentView.name === "home" || currentView.name === "rules")) renderCurrent();
-  });
-  backend.watchCategories(list => { state.cats = list || []; refresh("cats"); });
+  }, watchErr);
+  backend.watchCategories(list => { state.cats = list || []; refresh("cats"); }, watchErr);
   backend.watchTopics(list => {
     state.topics = list || [];
     ensureProfiles(state.topics.slice(0, 20).map(t => t.authorUid))
       .then(changed => { if (changed) refresh("profiles"); });
     refresh("topics");
-  });
-  backend.listUsers()
-    .then(list => {
-      state.memberCount = (list || []).length;
+  }, watchErr);
+  const memberCount = backend.countUsers
+    ? backend.countUsers()
+    : backend.listUsers().then(list => (list || []).length);
+  memberCount
+    .then(n => {
+      state.memberCount = Number(n) || 0;
       if (ready && currentView.name === "home") renderHome();
     })
     .catch(() => {})
@@ -740,7 +753,7 @@ async function renderTopic(id, reuse = false) {
         ensureProfiles(state.replies.map(r => r.authorUid)).then(() => {
           if (currentView.name === "topic" && currentView.id === id) updateReplyList();
         });
-      });
+      }, () => syncDataError());
     }
   }
   const t = state.topic;
@@ -823,7 +836,7 @@ function composerHtml(t) {
   const val = state.draft.replyTopic === t.id ? state.draft.reply : "";
   return `<form class="composer" id="replyForm">
     <h3>Yanıt yaz</h3>
-    <textarea id="replyBody" placeholder="Yanıtını buraya yaz...">${esc(val)}</textarea>
+    <textarea id="replyBody" maxlength="10000" placeholder="Yanıtını buraya yaz...">${esc(val)}</textarea>
     <div class="row"><span class="hint">${esc((myProfile() || {}).name || state.user.name)} olarak yazıyorsun</span>
       <button class="btn primary" type="submit">Yanıtla</button></div>
   </form>`;
@@ -838,6 +851,7 @@ function bindComposer(t) {
     ev.preventDefault();
     const body = ta.value.trim();
     if (body.length < 2) return toast("Yanıt çok kısa.", true);
+    if (body.length > 10000) return toast("Yanıt en fazla 10.000 karakter olabilir.", true);
     const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
     try {
@@ -879,11 +893,11 @@ function renderNew(catId) {
     <h1 style="font-size:1.35rem;margin:0 0 1rem">Yeni konu</h1>
     <form class="form" id="newForm">
       <div class="field"><label for="ntTitle">Başlık</label>
-        <input id="ntTitle" maxlength="140" value="${esc(state.draft.title)}" placeholder="Konuyu kısaca anlat" required></div>
+        <input id="ntTitle" maxlength="120" value="${esc(state.draft.title)}" placeholder="Konuyu kısaca anlat" required></div>
       <div class="field"><label for="ntCat">Bölüm</label>
         <select id="ntCat">${state.cats.map(c => `<option value="${esc(c.id)}" ${c.id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
       <div class="field"><label for="ntBody">Mesaj</label>
-        <textarea id="ntBody" placeholder="Konunun detayını yaz...">${esc(state.draft.body)}</textarea></div>
+        <textarea id="ntBody" maxlength="20000" placeholder="Konunun detayını yaz...">${esc(state.draft.body)}</textarea></div>
       <div class="form-grid">
         <div class="field"><label for="ntFileName">Dosya adı (isteğe bağlı)</label>
           <input id="ntFileName" maxlength="80" value="${esc(state.draft.fileName)}" placeholder="örn. oyun.rar, mod.zip"></div>
@@ -918,7 +932,9 @@ function bindNewForm() {
     const t = title.value.trim();
     let b = body.value.trim();
     if (t.length < 5) return toast("Başlık en az 5 karakter olmalı.", true);
+    if (t.length > 120) return toast("Başlık en fazla 120 karakter olabilir.", true);
     if (b.length < 10) return toast("Mesaj en az 10 karakter olmalı.", true);
+    if (b.length > 20000) return toast("Mesaj en fazla 20.000 karakter olabilir.", true);
     if (!state.cats.some(c => c.id === cat.value)) return toast("Geçerli bir bölüm seç.", true);
     const fname = fileName.value.trim();
     const furl = fileUrl.value.trim();
@@ -930,6 +946,7 @@ function bindNewForm() {
     } else if (fname) {
       return toast("Dosya adı girdin; lütfen indirme bağlantısını da ekle.", true);
     }
+    if (b.length > 20000) return toast("Mesaj en fazla 20.000 karakter olabilir.", true);
     const btn = ev.target.querySelector('button[type="submit"]');
     btn.disabled = true;
     try {
@@ -1073,14 +1090,15 @@ function cpsBoardHtml(list) {
 async function loadCpsBoard(duration = 5) {
   const body = document.getElementById("cpsBoardBody");
   if (!body) return;
+  const seq = ++cpsBoardSeq;
+  const fresh = () => seq === cpsBoardSeq && currentView.name === "cps" && body.dataset.sec === String(duration);
   try {
     const list = await backend.listCps(duration);
-    if (currentView.name !== "cps") return;
-    const el = document.getElementById("cpsBoardBody");
-    if (el) el.innerHTML = cpsBoardHtml(list);
+    if (!fresh()) return;
+    body.innerHTML = cpsBoardHtml(list);
   } catch {
-    const el = document.getElementById("cpsBoardBody");
-    if (el) el.innerHTML = `<p class="empty" style="padding:1rem .9rem">Tablo yüklenemedi.</p>`;
+    if (!fresh()) return;
+    body.innerHTML = `<p class="empty" style="padding:1rem .9rem">Tablo yüklenemedi.</p>`;
   }
 }
 
@@ -1169,6 +1187,11 @@ function renderCps() {
     durButtons.forEach(b => b.classList.toggle("on", Number(b.dataset.sec) === duration));
     const title = document.getElementById("cpsBoardTitle");
     if (title) title.textContent = `CPS sıralaması · ${duration} sn`;
+    const boardBody = document.getElementById("cpsBoardBody");
+    if (boardBody) {
+      boardBody.dataset.sec = String(duration);
+      boardBody.innerHTML = `<p class="empty" style="padding:1rem .9rem">Tablo yükleniyor…</p>`;
+    }
     loadCpsBoard(duration);
   }
 
@@ -1200,6 +1223,7 @@ function renderCps() {
 
   function hit() {
     if (phase !== "run") return;
+    if (performance.now() - startTs >= duration * 1000) return;
     clicks++;
     clicksEl.textContent = nfmt(clicks);
     const elapsed = Math.max(0.2, (performance.now() - startTs) / 1000);
@@ -1233,10 +1257,10 @@ function renderCps() {
         ${newBest ? `<span class="cps-new">Yeni kişisel rekor!</span>` : `<span>Kişisel rekor: ${nfmt(prev)}</span>`}
         <span>${sec} sn test</span>
         ${state.user
-          ? (isBanned() ? `<span>Banlı olduğun için kaydedilmedi.</span>` : `<span class="cps-save" id="cpsSave">Kaydediliyor…</span>`)
+          ? (isBanned() ? `<span>Banlı olduğun için kaydedilmedi.</span>` : (clicks > 0 ? `<span class="cps-save" id="cpsSave">Kaydediliyor…</span>` : `<span>Kaydetmek için en az bir kez tıkla.</span>`))
           : `<a class="btn primary sm" href="#/cps" data-act="open-auth">Rekoru kaydetmek için giriş yap</a>`}
       </div>`;
-    if (state.user && !isBanned()) {
+    if (state.user && !isBanned() && clicks > 0) {
       try {
         const r = await backend.saveCps(clicks, sec);
         if (currentView.name !== "cps" || duration !== sec) return;
@@ -1264,7 +1288,9 @@ function renderCps() {
   resetTo(5);
 
   pad.addEventListener("pointerdown", ev => {
+    if (ev.button !== 0) return;
     ev.preventDefault();
+    try { pad.focus({ preventScroll: true }); } catch {}
     if (phase === "run") hit();
     else start();
   });
@@ -1388,8 +1414,11 @@ async function renderProfile(id) {
     </div>
   </div>
   ${isSelf ? (() => {
-    const filled = [p.avatar, p.banner, p.bio, p.location, p.website, p.signature].filter(Boolean).length;
-    const pct = Math.round(filled / 6 * 100);
+    const checks = [
+      String(p.name || "").trim().length >= 2, !!p.avatar, !!p.banner,
+      !!p.bio, !!p.location, !!p.website, !!p.signature
+    ];
+    const pct = Math.round(checks.filter(Boolean).length / checks.length * 100);
     return pct < 100 ? `<div class="profile-tip"><span>Profilin %${pct} tamamlandı. Banner, avatar ve detaylarla profili güçlendir.</span><a class="btn ghost sm" href="#/ayarlar">Tamamla</a></div>` : "";
   })() : ""}
   ${p.signature ? `<div class="page-card sig-card"><h3>İmza</h3><div class="prose">${plainToHtml(p.signature)}</div></div>` : ""}
@@ -1631,7 +1660,7 @@ function renderModal() {
       ${t !== "guest" ? `<div class="field"><label>E-posta</label><input id="aEmail" type="email" placeholder="ornek@mail.com" required></div>` : ""}
       ${t !== "guest" ? `<div class="field"><label>Şifre</label><input id="aPass" type="password" placeholder="En az 6 karakter" required></div>` : ""}
       <button class="btn primary" type="submit">${t === "login" ? "Giriş yap" : t === "register" ? "Hesap oluştur" : "Devam et"}</button>
-      ${state.mode === "demo" ? `<p style="font-size:.76rem;color:var(--muted2);margin:.1rem 0 0">Demo modu: şifre kontrol edilmez; e-posta girişleri yönetici sayılır.</p>` : ""}
+      ${state.mode === "demo" ? `<p style="font-size:.76rem;color:var(--muted2);margin:.1rem 0 0">Demo modu: şifre kontrol edilmez; yalnızca <code>admin@demo.local</code> yönetici sayılır.</p>` : ""}
       <p class="err" id="authErr" ${state.authErr ? "" : "hidden"}>${esc(state.authErr)}</p>
     </form>
     ${t !== "guest" ? `<p class="alt">Hesap oluşturmadan yazmak ister misin? <button type="button" data-tab="guest">Misafir olarak devam et</button></p>` : `<p class="alt">Hesabın var mı? <button type="button" data-tab="login">Giriş yap</button></p>`}

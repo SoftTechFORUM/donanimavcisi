@@ -17,7 +17,8 @@ const state = {
   isAdmin: false,
   mode: "demo",
   initError: "",
-  dataError: ""
+  dataError: "",
+  newsError: ""
 };
 
 const dateText = ts => ts ? new Date(Number(ts)).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" }) : "";
@@ -102,9 +103,14 @@ function demoBanner() {
   return `<div class="demo-banner"><span>⚙</span><div><b>Demo modu:</b> haberler yalnızca bu tarayıcıda saklanıyor.</div></div>`;
 }
 
+function newsErrorBanner() {
+  if (!state.newsError) return "";
+  return `<div class="demo-banner err-banner"><span>⚠</span><div><b>Haberler yüklenemedi:</b> ${esc(state.newsError)}. Firestore güvenlik kurallarını kontrol et.</div></div>`;
+}
+
 function renderBanners() {
   if (!banners) return;
-  banners.innerHTML = siteAnnouncement() + demoBanner();
+  banners.innerHTML = siteAnnouncement() + newsErrorBanner() + demoBanner();
 }
 
 function emptyText(html) {
@@ -163,7 +169,10 @@ function applySite() {
       const last = words.pop();
       brand.innerHTML = logoHtml + esc(words.join(" ")) + ' <span>' + esc(last) + "</span>";
     } else {
-      brand.innerHTML = logoHtml + esc(SITE.title);
+      const camel = String(SITE.title).trim().match(/^(.+?)([A-ZÇĞİÖŞÜ][a-zçğıöşü]+)$/);
+      brand.innerHTML = camel
+        ? logoHtml + esc(camel[1]) + '<span>' + esc(camel[2]) + "</span>"
+        : logoHtml + esc(SITE.title);
     }
   }
   const meta = document.querySelector('meta[name="description"]');
@@ -191,7 +200,11 @@ function renderHome() {
   const rest = list.slice(1);
   let html;
   if (!list.length) {
-    html = `<section class="news-empty">
+    html = state.newsError ? `<section class="news-empty">
+      <h1>Haberler yüklenemedi</h1>
+      <p>Firestore bağlantısını ve güvenlik kurallarını kontrol edip sayfayı yenile.</p>
+      <a class="btn ghost" href="forum.html#/">Foruma git</a>
+    </section>` : `<section class="news-empty">
       <h1>Henüz haber yok</h1>
       <p>Yönetici ilk haberi yayınladığında burada görünecek.</p>
       ${state.isAdmin ? `<a class="btn primary" href="admin.html#news">+ İlk haberi yaz</a>` : `<a class="btn ghost" href="forum.html#/">Foruma git</a>`}
@@ -221,7 +234,9 @@ function renderHome() {
 function renderArticle(id) {
   const n = state.news.find(x => x.id === id);
   if (!n) {
-    app.innerHTML = `<div class="page-card"><p class="empty">Haber bulunamadı ya da kaldırılmış. <a href="index.html#/" style="color:var(--link)">Haberler</a></p></div>`;
+    app.innerHTML = state.newsError
+      ? `<div class="page-card"><p class="empty">Haber yüklenemedi: ${esc(state.newsError)}. <a href="index.html#/" style="color:var(--link)">Haberler</a></p></div>`
+      : `<div class="page-card"><p class="empty">Haber bulunamadı ya da kaldırılmış. <a href="index.html#/" style="color:var(--link)">Haberler</a></p></div>`;
     renderFoot();
     return;
   }
@@ -273,6 +288,11 @@ async function boot() {
   backend.watchConfig(c => { Object.assign(SITE, c || {}); applySite(); });
   backend.watchNews(list => {
     state.news = list || [];
+    state.newsError = "";
+    if (ready) route();
+  }, err => {
+    state.newsError = (err && (err.code || err.message)) || "okunamadı";
+    renderBanners();
     if (ready) route();
   });
   backend.onAuth(async u => {

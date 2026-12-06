@@ -2,8 +2,10 @@
 /* DonanımAvcısı — yönetim paneli (Firebase Auth + Firestore; demo modda tarayıcı) */
 const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, imgSrc } = DA.helpers;
 
-// Uzun basma / sağ tık menüsü uygulamadan dışarı çıkış yolu açıyordu; form alanları hariç engelle
+// Mobilde uzun basma menüsünü engelle; masaüstünde sağ tık çalışmaya devam etsin.
+const coarsePointer = () => !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
 document.addEventListener("contextmenu", (e) => {
+  if (!coarsePointer()) return;
   if (e.target.closest("input, textarea, [contenteditable='true']")) return;
   e.preventDefault();
 });
@@ -525,7 +527,7 @@ async function renderUsers() {
       } catch (e) { toast(e.message || "Ban kaldırılamadı.", true); b.disabled = false; }
     };
   });
-  content().querySelectorAll("[data-role]").forEach(sel => {
+  content().querySelectorAll(".role-select[data-role]").forEach(sel => {
     sel.onchange = async () => {
       const uid = sel.dataset.role;
       const old = sel.dataset.current;
@@ -573,7 +575,9 @@ function openBanDialog(u) {
     </div>
   </div>`;
   document.body.appendChild(wrap);
-  const close = () => wrap.remove();
+  const close = () => { document.removeEventListener("keydown", onKey); wrap.remove(); };
+  function onKey(ev) { if (ev.key === "Escape") close(); }
+  document.addEventListener("keydown", onKey);
   wrap.addEventListener("click", ev => { if (ev.target === wrap) close(); });
   document.getElementById("banX").onclick = close;
   document.getElementById("banCancel").onclick = close;
@@ -597,6 +601,13 @@ function openBanDialog(u) {
 }
 
 /* ==================== kategoriler ==================== */
+function upsertCat(cat) {
+  const list = state.cats.filter(c => c.id !== cat.id);
+  list.push(cat);
+  list.sort((a, b) => (Number(a.order) || 99) - (Number(b.order) || 99));
+  state.cats = list;
+}
+
 function renderCats() {
   const rows = state.cats.map(c => `<div class="cat-ed" data-id="${esc(c.id)}">
       <code>${esc(c.id)}</code>
@@ -632,15 +643,23 @@ function renderCats() {
       const desc = row.querySelector('[data-f="desc"]').value.trim();
       const order = Number(row.querySelector('[data-f="order"]').value) || 99;
       if (!name) return toast("Ad boş olamaz.", true);
-      try { await backend.saveCategory({ id, name, desc, order }); toast("Kaydedildi."); renderSection(); }
-      catch (e) { toast(e.message || "Kaydedilemedi.", true); }
+      try {
+        await backend.saveCategory({ id, name, desc, order });
+        upsertCat({ ...state.cats.find(c => c.id === id), id, name, desc, order });
+        toast("Kaydedildi.");
+        renderSection();
+      } catch (e) { toast(e.message || "Kaydedilemedi.", true); }
     };
     row.querySelector("[data-del-cat]").onclick = async () => {
       const used = state.topics.filter(t => t.catId === id).length;
       if (used) return toast(`Bu bölümde ${used} konu var; önce konuları taşı ya da sil.`, true);
       if (!confirm(`"${id}" bölümü silinsin mi?`)) return;
-      try { await backend.deleteCategory(id); toast("Bölüm silindi."); renderSection(); }
-      catch (e) { toast(e.message || "Silinemedi.", true); }
+      try {
+        await backend.deleteCategory(id);
+        state.cats = state.cats.filter(c => c.id !== id);
+        toast("Bölüm silindi.");
+        renderSection();
+      } catch (e) { toast(e.message || "Silinemedi.", true); }
     };
   });
 
@@ -649,8 +668,12 @@ function renderCats() {
     const desc = document.getElementById("ncDesc").value.trim();
     const order = Number(document.getElementById("ncOrder").value) || state.cats.length + 1;
     if (!name) return toast("Bölüm adı gerekli.", true);
-    try { await backend.saveCategory({ name, desc, order }); toast("Bölüm eklendi."); renderSection(); }
-    catch (e) { toast(e.message || "Eklenemedi.", true); }
+    try {
+      const id = await backend.saveCategory({ name, desc, order });
+      upsertCat({ id, name, desc, order });
+      toast("Bölüm eklendi.");
+      renderSection();
+    } catch (e) { toast(e.message || "Eklenemedi.", true); }
   };
 }
 
@@ -880,6 +903,7 @@ function bindNewsEditor(cats) {
     if (title.length < 3) return toast("Başlık en az 3 karakter olmalı.", true);
     const html = sanitizeHtml(body.innerHTML);
     if (!html.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim()) return toast("İçerik boş olamaz.", true);
+    if (html.length > 60000) return toast("İçerik çok uzun; en fazla 60.000 karakter olabilir.", true);
     const btn = document.getElementById("nSave");
     btn.disabled = true;
     try {
@@ -926,6 +950,7 @@ function hexOr(v, fallback) {
 async function renderSettings() {
   let cfg = {};
   try { cfg = await backend.getConfig(); } catch {}
+  if (state.section !== "settings" || !content()) return;
   const d = DA.defaults.site;
   const c = { ...d, ...cfg };
   const ann = { ...d.announcement, ...(cfg.announcement || {}) };
@@ -1086,10 +1111,11 @@ async function renderSettings() {
       try {
         await backend.saveConfig(data);
         toast("Site ayarları kaydedildi.");
-        renderSettings();
+        if (state.section === "settings") renderSettings();
       } catch (e) {
         toast(e.message || "Kaydedilemedi.", true);
-        content().querySelectorAll("[data-save]").forEach(b => { b.disabled = false; });
+        const c = content();
+        if (c) c.querySelectorAll("[data-save]").forEach(b => { b.disabled = false; });
       }
     };
   });
@@ -1159,6 +1185,7 @@ async function renderSetup() {
   const base = pid ? `https://console.firebase.google.com/project/${encodeURIComponent(pid)}` : "";
   let rulesText = "";
   try { const rr = await fetch("firebase-rules.txt", { cache: "no-store" }); if (rr.ok) rulesText = await rr.text(); } catch {}
+  if (state.section !== "setup" || !content()) return;
   const alert = backend.initError
     ? `<div class="demo-banner err-banner"><span>⚠️</span><div><b>Firebase başlatılamadı:</b> ${esc(backend.initError)}</div></div>`
     : "";

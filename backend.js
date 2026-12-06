@@ -7,7 +7,7 @@
 
   const mdToHtml = src => {
     const raw = window.marked ? marked.parse(String(src || "")) : esc(src || "");
-    return window.DOMPurify ? DOMPurify.sanitize(raw, { USE_PROFILES: { html: true } }) : raw;
+    return window.DOMPurify ? DOMPurify.sanitize(raw, { USE_PROFILES: { html: true } }) : esc(src || "");
   };
 
   const AV_COLORS = ["#a855f7", "#d946ef", "#7c3aed", "#c026d3", "#9333ea", "#6366f1", "#e879f9"];
@@ -403,6 +403,7 @@
         return cur;
       },
       async listUsers() { return Object.values(getUsers()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); },
+      async countUsers() { return Object.keys(getUsers()).length; },
       async recountActivity() {
         const cu = currentUser();
         if (!cu || roleOf(cu.uid) !== "admin") throw new Error("Yönetici yetkisi gerekli.");
@@ -439,7 +440,7 @@
         if (old && Number(old.score) >= n) return { saved: false, best: Number(old.score) };
         const profile = getUsers()[u.uid] || {};
         scores[key] = {
-          uid: u.uid, name: profile.name || u.name || "Üye",
+          uid: u.uid, name: String(profile.name || u.name || "Üye").trim().slice(0, 40) || "Üye",
           score: n, cps: Math.round((n / sec) * 10) / 10, duration: sec, updatedAt: Date.now()
         };
         put("cps", scores);
@@ -581,6 +582,35 @@
       return { uid: u.uid, name, email: u.email || "", guest };
     };
 
+    // Eski sürüm rekorları kök cps/{uid} altında tutuyordu; tablolara dahil et.
+    let legacyCpsCache = null;
+    async function legacyCpsRows() {
+      if (legacyCpsCache) return legacyCpsCache;
+      try {
+        const snap = await F.getDocs(F.collection(db, "cps"));
+        legacyCpsCache = snap.docs
+          .filter(d => typeof (d.data() || {}).score === "number")
+          .map(d => {
+            const sec = cpsDuration(d.data().duration);
+            const row = mapCps(d);
+            return { ...row, name: row.name || "Üye", duration: sec, cps: row.cps || Math.round((row.score / sec) * 10) / 10 };
+          });
+        return legacyCpsCache;
+      } catch (e) {
+        console.warn("Eski CPS kayıtları okunamadı:", e.code || e.message);
+        return [];
+      }
+    }
+    const mergeCps = (primary, extra) => {
+      const map = new Map();
+      [...primary, ...extra].forEach(r => {
+        if (!r || !r.uid) return;
+        const cur = map.get(r.uid);
+        if (!cur || (Number(r.score) || 0) > (Number(cur.score) || 0)) map.set(r.uid, r);
+      });
+      return [...map.values()].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+    };
+
     return {
       mode: "firebase",
       async isAdmin() {
@@ -595,8 +625,13 @@
       },
       async login(email, pw) { await Auth.signInWithEmailAndPassword(auth, email, pw); return authUser(); },
       async register(name, email, pw) {
+        const clean = String(name || "").trim().slice(0, 40);
+        if (clean.length < 2) throw new Error("Görünen ad en az 2 karakter olmalı.");
         const cred = await Auth.createUserWithEmailAndPassword(auth, email, pw);
-        await Auth.updateProfile(cred.user, { displayName: name });
+        await Auth.updateProfile(cred.user, { displayName: clean });
+        await ensureProfile();
+        // onAuthStateChanged ile profil oluşturma yarışına karşı adı kesinleştir.
+        try { await F.setDoc(F.doc(db, "users", cred.user.uid), { name: clean, updatedAt: F.serverTimestamp() }, { merge: true }); } catch (e) { console.warn("Kayıt adı yazılamadı:", e.code || e.message); }
         return authUser();
       },
       async guest(name) {
@@ -607,20 +642,20 @@
       },
       async logout() { await Auth.signOut(auth); },
 
-      watchCategories(cb) {
+      watchCategories(cb, onErr) {
         return F.onSnapshot(F.query(F.collection(db, "categories"), F.orderBy("order", "asc")),
           snap => cb(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
-          err => console.error("kategoriler:", err));
+          err => { dataError = err && (err.code || err.message) || "categories-read-failed"; console.error("kategoriler:", err); if (onErr) onErr(err); });
       },
-      watchTopics(cb) {
+      watchTopics(cb, onErr) {
         return F.onSnapshot(F.query(F.collection(db, "topics"), F.orderBy("lastReplyAt", "desc"), F.limit(300)),
           snap => cb(snap.docs.map(mapTopic)),
-          err => console.error("konular:", err));
+          err => { dataError = err && (err.code || err.message) || "topics-read-failed"; console.error("konular:", err); if (onErr) onErr(err); });
       },
-      watchReplies(topicId, cb) {
+      watchReplies(topicId, cb, onErr) {
         return F.onSnapshot(F.query(F.collection(db, "topics", topicId, "replies"), F.orderBy("createdAt", "asc")),
           snap => cb(snap.docs.map(mapReply)),
-          err => console.error("yanıtlar:", err));
+          err => { dataError = err && (err.code || err.message) || "replies-read-failed"; console.error("yanıtlar:", err); if (onErr) onErr(err); });
       },
 
       async getTopic(id) {
@@ -642,7 +677,8 @@
         await F.addDoc(F.collection(db, "topics", topicId, "replies"), {
           body, format: "plain", authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: F.serverTimestamp()
         });
-        await F.updateDoc(F.doc(db, "topics", topicId), { replyCount: F.increment(1), lastReplyAt: F.serverTimestamp() });
+        try { await F.updateDoc(F.doc(db, "topics", topicId), { replyCount: F.increment(1), lastReplyAt: F.serverTimestamp() }); }
+        catch (e) { console.warn("Yanıt sayacı güncellenemedi:", e.code || e.message); }
         bump(u.uid, "replyCount", 1);
       },
       async deleteTopic(topicId) {
@@ -729,6 +765,14 @@
           return snap.docs.map(mapUser).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Üyeler okunamadı:", dataError); return []; }
       },
+      async countUsers() {
+        await authReady;
+        try {
+          const snap = await F.getCountFromServer(F.collection(db, "users"));
+          dataError = "";
+          return snap.data().count;
+        } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Üye sayısı okunamadı:", dataError); return 0; }
+      },
       async recountActivity() {
         await authReady;
         if (!auth.currentUser) throw new Error("Giriş yapmalısın.");
@@ -766,18 +810,24 @@
       async listCps(duration = 5) {
         await authReady;
         const sec = cpsDuration(duration);
+        let rows = [];
         try {
           const snap = await F.getDocs(F.query(F.collection(db, "cps", String(sec), "scores"), F.orderBy("score", "desc"), F.limit(50)));
-          return snap.docs.map(d => ({ ...mapCps(d), duration: sec }));
-        } catch (e) { console.warn("CPS tablosu okunamadı:", e.code || e.message); return []; }
+          rows = snap.docs.map(d => ({ ...mapCps(d), duration: sec }));
+        } catch (e) { console.warn("CPS tablosu okunamadı:", e.code || e.message); }
+        const legacy = (await legacyCpsRows()).filter(r => r.duration === sec);
+        return mergeCps(rows, legacy).slice(0, 50);
       },
       async getCpsChampion(duration = 5) {
         await authReady;
         const sec = cpsDuration(duration);
+        let rows = [];
         try {
           const snap = await F.getDocs(F.query(F.collection(db, "cps", String(sec), "scores"), F.orderBy("score", "desc"), F.limit(1)));
-          return snap.docs.length ? { ...mapCps(snap.docs[0]), duration: sec } : null;
-        } catch (e) { console.warn("CPS şampiyonu okunamadı:", e.code || e.message); return null; }
+          rows = snap.docs.map(d => ({ ...mapCps(d), duration: sec }));
+        } catch (e) { console.warn("CPS şampiyonu okunamadı:", e.code || e.message); }
+        const legacy = (await legacyCpsRows()).filter(r => r.duration === sec);
+        return mergeCps(rows, legacy)[0] || null;
       },
       async saveCps(score, duration = 5) {
         await authReady;
@@ -791,7 +841,7 @@
           return { saved: false, best: Number(old.data().score) || 0 };
         }
         await F.setDoc(ref, {
-          uid: u.uid, name: u.name || "Üye", score: n, duration: sec,
+          uid: u.uid, name: String(u.name || "Üye").trim().slice(0, 40) || "Üye", score: n, duration: sec,
           cps: Math.round((n / sec) * 10) / 10, updatedAt: F.serverTimestamp()
         }, { merge: true });
         return { saved: true, best: n };
@@ -903,17 +953,22 @@
         const d = await F.getDoc(F.doc(db, "config", "site"));
         return d.exists() ? d.data() : {};
       },
-      watchConfig(cb) {
-        return F.onSnapshot(F.doc(db, "config", "site"), d => cb(d.exists() ? d.data() : {}), err => console.error("ayarlar:", err));
+      watchConfig(cb, onErr) {
+        return F.onSnapshot(F.doc(db, "config", "site"), d => cb(d.exists() ? d.data() : {}),
+          err => { dataError = err && (err.code || err.message) || "config-read-failed"; console.error("ayarlar:", err); if (onErr) onErr(err); });
       },
       async saveConfig(c) { await F.setDoc(F.doc(db, "config", "site"), c, { merge: true }); },
 
-      watchNews(cb) {
+      watchNews(cb, onErr) {
         const q = F.query(F.collection(db, "news"), F.orderBy("createdAt", "desc"));
         return F.onSnapshot(q, snap => cb(snap.docs.map(d => {
           const x = d.data();
           return { ...x, id: d.id, createdAt: ms(x.createdAt), updatedAt: ms(x.updatedAt) };
-        })), err => { dataError = err && (err.code || err.message) || "news-read-failed"; });
+        })), err => {
+          dataError = err && (err.code || err.message) || "news-read-failed";
+          console.error("haberler:", err);
+          if (onErr) onErr(err);
+        });
       },
       async saveNews(id, { title, category, cover, excerpt, body, authorName }) {
         const u = auth.currentUser;
