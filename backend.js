@@ -25,6 +25,8 @@
   };
   const fullDate = ts => ts ? new Date(Number(ts)).toLocaleString("tr-TR", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
   const nfmt = n => Number(n || 0).toLocaleString("tr-TR");
+  const CPS_DURATIONS = [1, 5, 10, 15, 30];
+  const cpsDuration = v => CPS_DURATIONS.includes(Number(v)) ? Number(v) : 5;
   const uid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 9);
 
   const httpUrl = s => {
@@ -34,6 +36,7 @@
   const imgSrc = s => {
     const v = String(s || "").trim();
     if (/^https?:\/\/\S+$/i.test(v)) return v;
+    if (/^data:image\/(?:png|jpe?g|webp|gif|avif);base64,/i.test(v) && v.length <= 900000) return v;
     if (/^[a-z0-9._/-]+\.(png|jpe?g|gif|webp|svg|avif)(\?\S*)?$/i.test(v)) return v;
     return "";
   };
@@ -112,6 +115,7 @@
       { label: "Forum", href: "#/" },
       { label: "Üyeler", href: "#/uyeler" },
       { label: "Rütbeler", href: "#/rutbeler" },
+      { label: "CPS", href: "#/cps" },
       { label: "Teknoloji", href: "#/sayfa/teknoloji" },
       { label: "Kurallar", href: "#/kurallar" },
       { label: "İndir", href: "indir.html" }
@@ -129,6 +133,7 @@
       { label: "Haberler", href: "index.html" },
       { label: "Üyeler", href: "#/uyeler" },
       { label: "Rütbeler", href: "#/rutbeler" },
+      { label: "CPS", href: "#/cps" },
       { label: "Kurallar", href: "#/kurallar" },
       { label: "İndir", href: "indir.html" }
     ],
@@ -143,6 +148,26 @@
     const raw = (k, d) => { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch { return d; } };
     const put = (k, v) => { localStorage.setItem(KEY + k, JSON.stringify(v)); notify(); };
     const del = k => { localStorage.removeItem(KEY + k); notify(); };
+
+    // Eski tek tablolu kayıtları (anahtar = uid) 5 sn tablosuna taşır
+    const cpsEntries = sec => {
+      const all = Object.entries(raw("cps", {}));
+      const prefix = sec + ":";
+      const out = all.filter(([k]) => k.startsWith(prefix)).map(([, s]) => ({ ...s, duration: sec }));
+      if (sec === 5) {
+        const byUid = new Map(out.map(r => [r.uid, r]));
+        all.filter(([k]) => !k.includes(":")).forEach(([, s]) => {
+          const cur = byUid.get(s.uid);
+          if (!cur) {
+            const rec = { ...s, duration: 5 };
+            out.push(rec); byUid.set(s.uid, rec);
+          } else if ((Number(s.score) || 0) > (Number(cur.score) || 0)) {
+            Object.assign(cur, { ...s, duration: 5 });
+          }
+        });
+      }
+      return out.sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+    };
 
     const subs = { categories: new Set(), topics: new Set(), replies: new Map(), pages: new Set(), config: new Set(), auth: new Set(), news: new Set() };
 
@@ -177,7 +202,7 @@
         "demo-yonetim": {
           uid: "demo-yonetim", name: "DonanımAvcısı",
           bio: "DonanımAvcısı forumunun kurucusu. Donanım, yazılım ve teknoloji üzerine paylaşımlar yapıyor.",
-          avatar: "images/logo.png", location: "", website: "", signature: "",
+          avatar: "images/logo.png", banner: "", location: "", website: "", signature: "",
           guest: false, createdAt: now - 30 * 86400000, updatedAt: now, topicCount: 1, replyCount: 0
         }
       }));
@@ -218,7 +243,7 @@
       const users = getUsers();
       if (!users[u.uid]) {
         users[u.uid] = {
-          uid: u.uid, name: u.name, bio: "", avatar: "", location: "", website: "", signature: "",
+          uid: u.uid, name: u.name, bio: "", avatar: "", banner: "", location: "", website: "", signature: "",
           guest: !!u.guest, createdAt: Date.now(), updatedAt: Date.now(), topicCount: 0, replyCount: 0
         };
         put("users", users);
@@ -360,9 +385,14 @@
         if (!u) throw new Error("Giriş yapmalısın.");
         const users = getUsers();
         const cur = users[u.uid] || ensureProfile(u);
-        const lim = { name: 40, bio: 400, avatar: 500, location: 60, website: 200, signature: 300 };
+        const lim = { name: 40, bio: 400, avatar: 80000, banner: 450000, location: 60, website: 200, signature: 300 };
         for (const k of Object.keys(lim)) {
-          if (patch[k] != null) cur[k] = String(patch[k]).trim().slice(0, lim[k]);
+          if (patch[k] == null) continue;
+          if (k === "avatar" || k === "banner") {
+            const v = String(patch[k]);
+            if (v.length > lim[k]) throw new Error(k === "avatar" ? "Avatar görseli çok büyük." : "Banner görseli çok büyük.");
+            cur[k] = v;
+          } else cur[k] = String(patch[k]).trim().slice(0, lim[k]);
         }
         if (!cur.name || cur.name.length < 2) throw new Error("Görünen ad en az 2 karakter olmalı.");
         cur.updatedAt = Date.now();
@@ -388,6 +418,32 @@
         put("users", users);
         put("topics", topics);
         return { users: Object.keys(users).length, topics: topics.length };
+      },
+      async listCps(duration = 5) {
+        const sec = cpsDuration(duration);
+        return cpsEntries(sec).slice(0, 50);
+      },
+      async getCpsChampion(duration = 5) {
+        const sec = cpsDuration(duration);
+        return cpsEntries(sec)[0] || null;
+      },
+      async saveCps(score, duration = 5) {
+        const u = currentUser();
+        if (!u) throw new Error("Rekor kaydetmek için giriş yapmalısın.");
+        if (activeBanOf(u.uid)) throw new Error("Hesabın askıya alındı; rekor kaydedilemez.");
+        const sec = cpsDuration(duration);
+        const n = Math.max(0, Math.min(sec * 30, Math.floor(Number(score) || 0)));
+        const scores = raw("cps", {});
+        const key = sec + ":" + u.uid;
+        const old = scores[key];
+        if (old && Number(old.score) >= n) return { saved: false, best: Number(old.score) };
+        const profile = getUsers()[u.uid] || {};
+        scores[key] = {
+          uid: u.uid, name: profile.name || u.name || "Üye",
+          score: n, cps: Math.round((n / sec) * 10) / 10, duration: sec, updatedAt: Date.now()
+        };
+        put("cps", scores);
+        return { saved: true, best: n };
       },
       async getUserTopics(id) { return getTopics().filter(t => t.authorUid === id).slice(0, 40); },
       async getBan(id) { return activeBanOf(id); },
@@ -485,6 +541,9 @@
     const mapTopic = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt), lastReplyAt: ms(x.lastReplyAt) }; };
     const mapReply = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt) }; };
     const mapUser = d => { const x = d.data(); return { ...x, id: d.id, uid: x.uid || d.id, createdAt: ms(x.createdAt), updatedAt: ms(x.updatedAt) }; };
+    // Liste sorgularında banner taşınmaz; yalnızca profil sayfası tam kaydı okur
+    const PROFILE_FIELDS = ["uid", "name", "avatar", "bio", "location", "website", "signature", "topicCount", "replyCount", "guest", "createdAt", "updatedAt"];
+    const mapCps = d => { const x = d.data(); return { ...x, uid: d.id, score: Number(x.score) || 0, cps: Number(x.cps) || 0, updatedAt: ms(x.updatedAt) }; };
     let dataError = "";
     let resolveAuthReady;
     const authReady = new Promise(res => { resolveAuthReady = res; });
@@ -506,7 +565,7 @@
         name = String(name).trim().slice(0, 40);
         if (name.length < 2) name = "Üye";
         await F.setDoc(ref, {
-          uid: u.uid, name, bio: "", avatar: "", location: "", website: "", signature: "",
+          uid: u.uid, name, bio: "", avatar: "", banner: "", location: "", website: "", signature: "",
           guest: !!u.isAnonymous, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp(),
           topicCount: 0, replyCount: 0
         });
@@ -638,7 +697,7 @@
           const chunk = list.slice(i, i + 10);
           if (!chunk.length) continue;
           try {
-            const snap = await F.getDocs(F.query(F.collection(db, "users"), F.where(F.documentId(), "in", chunk)));
+            const snap = await F.getDocs(F.query(F.collection(db, "users"), F.select(...PROFILE_FIELDS), F.where(F.documentId(), "in", chunk)));
             snap.docs.forEach(d => { out[d.id] = mapUser(d); });
             dataError = "";
           } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Profiller okunamadı:", dataError); }
@@ -648,10 +707,15 @@
       async saveProfile(patch) {
         const u = auth.currentUser;
         if (!u) throw new Error("Giriş yapmalısın.");
-        const lim = { name: 40, bio: 400, avatar: 500, location: 60, website: 200, signature: 300 };
+        const lim = { name: 40, bio: 400, avatar: 80000, banner: 450000, location: 60, website: 200, signature: 300 };
         const data = {};
         for (const k of Object.keys(lim)) {
-          if (patch[k] != null) data[k] = String(patch[k]).trim().slice(0, lim[k]);
+          if (patch[k] == null) continue;
+          if (k === "avatar" || k === "banner") {
+            const v = String(patch[k]);
+            if (v.length > lim[k]) throw new Error(k === "avatar" ? "Avatar görseli çok büyük." : "Banner görseli çok büyük.");
+            data[k] = v;
+          } else data[k] = String(patch[k]).trim().slice(0, lim[k]);
         }
         if (!data.name || data.name.length < 2) throw new Error("Görünen ad en az 2 karakter olmalı.");
         data.updatedAt = F.serverTimestamp();
@@ -662,7 +726,7 @@
       async listUsers() {
         await authReady;
         try {
-          const snap = await F.getDocs(F.query(F.collection(db, "users"), F.limit(500)));
+          const snap = await F.getDocs(F.query(F.collection(db, "users"), F.select(...PROFILE_FIELDS), F.limit(500)));
           dataError = "";
           return snap.docs.map(mapUser).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Üyeler okunamadı:", dataError); return []; }
@@ -700,6 +764,39 @@
         }
         await flush();
         return { users: counts.size, topics: topicsSnap.size, updated };
+      },
+      async listCps(duration = 5) {
+        await authReady;
+        const sec = cpsDuration(duration);
+        try {
+          const snap = await F.getDocs(F.query(F.collection(db, "cps", String(sec), "scores"), F.orderBy("score", "desc"), F.limit(50)));
+          return snap.docs.map(d => ({ ...mapCps(d), duration: sec }));
+        } catch (e) { console.warn("CPS tablosu okunamadı:", e.code || e.message); return []; }
+      },
+      async getCpsChampion(duration = 5) {
+        await authReady;
+        const sec = cpsDuration(duration);
+        try {
+          const snap = await F.getDocs(F.query(F.collection(db, "cps", String(sec), "scores"), F.orderBy("score", "desc"), F.limit(1)));
+          return snap.docs.length ? { ...mapCps(snap.docs[0]), duration: sec } : null;
+        } catch (e) { console.warn("CPS şampiyonu okunamadı:", e.code || e.message); return null; }
+      },
+      async saveCps(score, duration = 5) {
+        await authReady;
+        const u = authUser();
+        if (!u) throw new Error("Rekor kaydetmek için giriş yapmalısın.");
+        const sec = cpsDuration(duration);
+        const n = Math.max(0, Math.min(sec * 30, Math.floor(Number(score) || 0)));
+        const ref = F.doc(db, "cps", String(sec), "scores", u.uid);
+        const old = await F.getDoc(ref);
+        if (old.exists() && (Number(old.data().score) || 0) >= n) {
+          return { saved: false, best: Number(old.data().score) || 0 };
+        }
+        await F.setDoc(ref, {
+          uid: u.uid, name: u.name || "Üye", score: n, duration: sec,
+          cps: Math.round((n / sec) * 10) / 10, updatedAt: F.serverTimestamp()
+        }, { merge: true });
+        return { saved: true, best: n };
       },
       getDataError: () => dataError,
       async diagnose() {

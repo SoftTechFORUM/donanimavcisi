@@ -11,6 +11,36 @@ const plainToHtml = src => esc(String(src || ""))
   })
   .replace(/\r?\n/g, "<br>");
 
+/* ==================== profil görselleri (dosya → küçültülmüş data URL) ==================== */
+function compressImageFile(file, maxW, maxH, quality, maxChars) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) return reject(new Error("PNG, JPG, WEBP veya GIF seç."));
+    if (file.size > 12 * 1024 * 1024) return reject(new Error("Dosya 12 MB'tan büyük olamaz."));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      let out = "";
+      for (const q of [quality, Math.max(0.55, quality - 0.12), 0.55, 0.45]) {
+        out = canvas.toDataURL("image/webp", q);
+        if (out.length <= maxChars) break;
+      }
+      if (out.length > maxChars) return reject(new Error("Görsel sıkıştırılamadı; daha küçük bir dosya dene."));
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Resim açılamadı.")); };
+    img.src = url;
+  });
+}
+
 // Uzun basma / sağ tık menüsü uygulamadan dışarı çıkış yolu açıyordu; form alanları hariç engelle
 document.addEventListener("contextmenu", (e) => {
   if (e.target.closest("input, textarea, [contenteditable='true']")) return;
@@ -164,6 +194,7 @@ let currentView = { name: "home" };
 let replyUnsub = null;
 let replyTopicId = null;
 let toastTimer = null;
+let cpsRun = null;
 
 /* ==================== yardımcılar ==================== */
 const catName = id => (state.cats.find(c => c.id === id) || {}).name || "Bilinmeyen bölüm";
@@ -284,6 +315,7 @@ function navItems() {
     .filter(x => x.label && x.href);
   if (!list.length) return DA.defaults.site.navLinks;
   if (!list.some(x => x.href === "#/rutbeler")) list.push({ label: "Rütbeler", href: "#/rutbeler" });
+  if (!list.some(x => x.href === "#/cps")) list.push({ label: "CPS", href: "#/cps" });
   if (!list.some(x => /indir\.html/i.test(x.href))) list.push({ label: "İndir", href: "indir.html" });
   return list;
 }
@@ -458,6 +490,10 @@ function route(scroll) {
     replyUnsub = null;
     replyTopicId = null;
   }
+  if (seg !== "cps" && cpsRun) {
+    cpsRun.cancel();
+    cpsRun = null;
+  }
 
   if (scroll) window.scrollTo(0, 0);
   document.querySelectorAll("#nav a").forEach(a => a.classList.remove("on"));
@@ -476,6 +512,10 @@ function route(scroll) {
   if (seg === "rutbeler") {
     currentView = { name: "ranks" };
     return renderRanks();
+  }
+  if (seg === "cps") {
+    currentView = { name: "cps" };
+    return renderCps();
   }
   if (seg === "kurallar") {
     currentView = { name: "rules" };
@@ -496,9 +536,11 @@ function refresh(kind) {
   if (v === "topic" && (kind === "topics" || kind === "cats" || kind === "profiles")) return;
   if (v === "new" && (kind === "topics" || kind === "profiles")) return;
   if (v === "members" && kind === "members") return;
+  if (v === "cps") return;
   if (v === "settings") {
     if (!state.user) { renderCurrent(); return; }
-    if (kind === "auth" && !document.getElementById("profileForm")) { renderCurrent(); return; }
+    const form = document.getElementById("profileForm");
+    if (kind === "auth" && (!form || form.dataset.profile !== "1") && state.profile) { renderCurrent(); return; }
     return;
   }
   renderCurrent();
@@ -514,6 +556,7 @@ function renderCurrent() {
     case "settings": return renderSettings();
     case "rules": return renderRules();
     case "ranks": return renderRanks();
+    case "cps": return renderCps();
     case "page": return renderPageView(currentView.slug);
     case "search": return renderSearch(currentView.term);
     default: return renderHome();
@@ -645,6 +688,7 @@ function renderHome() {
     ${stats}
   </section>
   ${androidPromo()}
+  ${cpsTeaser()}
   ${SITE.showCategories === false ? "" : `<section class="block">
     <div class="block-head"><h2>Bölümler</h2><span style="font-size:.78rem;color:var(--muted)">${nfmt(cats.length)} bölüm</span></div>
     ${catCards || emptyBox("Henüz bölüm yok. Yönetici panelinden bölüm ekleyin.")}
@@ -654,6 +698,7 @@ function renderHome() {
     ${latest.map(topicRow).join("") || emptyBox("Henüz konu yok. İlk konuyu sen aç!")}
   </section>`}`;
   renderFoot();
+  loadCpsChampion();
 }
 
 function renderCategory(id) {
@@ -975,6 +1020,254 @@ function renderRanks() {
   renderFoot();
 }
 
+/* ==================== CPS testi ==================== */
+function cpsTeaser() {
+  return `<section class="cps-teaser">
+    <div class="cps-teaser-txt">
+      <span class="cps-teaser-badge">MİNİ OYUN</span>
+      <h2>CPS Testi</h2>
+      <p>1–30 saniye arası süreni seç, tıkla, rekorunu şampiyonlar tablosuna yaz.</p>
+      <div class="cps-teaser-champ">5 sn şampiyonu: <b id="cpsChampion">yükleniyor…</b></div>
+    </div>
+    <a class="btn primary" href="#/cps">Oyna</a>
+  </section>`;
+}
+
+async function loadCpsChampion() {
+  const el = document.getElementById("cpsChampion");
+  if (!el || !backend) return;
+  try {
+    const c = await backend.getCpsChampion(5);
+    if (el.isConnected) el.textContent = c ? `${c.name} · ${nfmt(c.score)} tık` : "henüz yok";
+  } catch {
+    if (el.isConnected) el.textContent = "henüz yok";
+  }
+}
+
+function cpsBoardHtml(list) {
+  if (!list || !list.length) return `<p class="empty" style="padding:1rem .9rem">Henüz rekor yok. İlk kaydeden sen ol!</p>`;
+  const self = state.user ? state.user.uid : "";
+  const top = list.slice(0, 3);
+  const rest = list.slice(3, 10);
+  const pod = top.map((u, i) => `<a class="cps-podium cps-p${i + 1}${u.uid === self ? " me" : ""}" href="#/uye/${encodeURIComponent(u.uid)}">
+    <span class="cps-medal">${i + 1}</span>
+    <b>${esc(u.name)}</b>
+    <small>${nfmt(u.score)} tık · ${(Number(u.cps) || 0).toFixed(1)} CPS</small>
+  </a>`).join("");
+  const rows = rest.map((u, i) => `<a class="cps-row${u.uid === self ? " me" : ""}" href="#/uye/${encodeURIComponent(u.uid)}">
+    <span class="rank-no">${i + 4}</span>
+    <b>${esc(u.name)}</b>
+    <small>${nfmt(u.score)} tık · ${(Number(u.cps) || 0).toFixed(1)} CPS</small>
+  </a>`).join("");
+  return `<div class="cps-podiums">${pod}</div>${rows ? `<div class="cps-rows">${rows}</div>` : ""}`;
+}
+
+async function loadCpsBoard(duration = 5) {
+  const body = document.getElementById("cpsBoardBody");
+  if (!body) return;
+  try {
+    const list = await backend.listCps(duration);
+    if (currentView.name !== "cps") return;
+    const el = document.getElementById("cpsBoardBody");
+    if (el) el.innerHTML = cpsBoardHtml(list);
+  } catch {
+    const el = document.getElementById("cpsBoardBody");
+    if (el) el.innerHTML = `<p class="empty" style="padding:1rem .9rem">Tablo yüklenemedi.</p>`;
+  }
+}
+
+function renderCps() {
+  if (cpsRun) { cpsRun.cancel(); cpsRun = null; }
+  const DURATIONS = [1, 5, 10, 15, 30];
+  const bestKey = sec => "da.cpsBest." + sec;
+  const readBest = sec => {
+    try {
+      const v = Number(localStorage.getItem(bestKey(sec)));
+      if (v > 0 || sec !== 5) return v || 0;
+      return Number(localStorage.getItem("da.cpsBest")) || 0;
+    } catch { return 0; }
+  };
+  let duration = 5;
+  app.innerHTML = `${crumbs(["CPS Testi"])}
+  <div class="page-head">
+    <div><h1>CPS Testi</h1><div class="sub">Süreni seç · tıkla · rekoru kaydet</div></div>
+    <a class="btn ghost sm" href="#/rutbeler">Rütbeler</a>
+  </div>
+  <div class="cps-layout">
+    <section class="game-card">
+      <div class="cps-durations" role="group" aria-label="Test süresi">
+        <span>Süre</span>
+        ${DURATIONS.map(s => `<button type="button" class="cps-dur${s === 5 ? " on" : ""}" data-sec="${s}">${s} sn</button>`).join("")}
+      </div>
+      <div class="game-hud">
+        <div><b id="cpsTime">5.00</b><small>saniye</small></div>
+        <div><b id="cpsClicks">0</b><small>tık</small></div>
+        <div><b id="cpsRate">0.0</b><small>CPS</small></div>
+        <div><b id="cpsBest">${nfmt(readBest(5))}</b><small>rekorun</small></div>
+      </div>
+      <div class="game-bar"><span id="cpsBar"></span></div>
+      <button type="button" class="cps-pad" id="cpsPad" aria-label="CPS testini başlat ve tıkla">
+        <span class="cps-pad-icon">⚡</span>
+        <span class="cps-pad-label" id="cpsPadLabel">BAŞLA</span>
+        <span class="cps-pad-hint" id="cpsPadHint">5 saniyede kaç kez tıklayabilirsin?</span>
+      </button>
+      <div class="cps-result" id="cpsResult" hidden></div>
+      <p class="cps-note">Fare, dokunmatik ekran ya da boşluk tuşuyla tıkla. Giriş yaptıysan skorun süre dolunca otomatik kaydedilir.</p>
+    </section>
+    <section class="rank-board cps-board">
+      <div class="block-head"><h2 id="cpsBoardTitle">CPS sıralaması · 5 sn</h2><span class="sub-count">ilk 10</span></div>
+      <div id="cpsBoardBody"><p class="empty" style="padding:1rem .9rem">Tablo yükleniyor…</p></div>
+    </section>
+  </div>`;
+  renderFoot();
+
+  const pad = document.getElementById("cpsPad");
+  const timeEl = document.getElementById("cpsTime");
+  const clicksEl = document.getElementById("cpsClicks");
+  const rateEl = document.getElementById("cpsRate");
+  const bestEl = document.getElementById("cpsBest");
+  const barEl = document.getElementById("cpsBar");
+  const labelEl = document.getElementById("cpsPadLabel");
+  const hintEl = document.getElementById("cpsPadHint");
+  const resultEl = document.getElementById("cpsResult");
+  if (!pad || !timeEl) return;
+
+  let phase = "idle", clicks = 0, startTs = 0, raf = 0, endTimer = 0;
+  cpsRun = {
+    cancel() {
+      phase = "idle";
+      cancelAnimationFrame(raf);
+      clearTimeout(endTimer);
+    }
+  };
+
+  const durButtons = [...document.querySelectorAll(".cps-dur")];
+
+  function resetTo(sec) {
+    duration = sec;
+    phase = "idle";
+    cancelAnimationFrame(raf);
+    clearTimeout(endTimer);
+    timeEl.textContent = duration.toFixed(2);
+    clicksEl.textContent = "0";
+    rateEl.textContent = "0.0";
+    bestEl.textContent = nfmt(readBest(duration));
+    barEl.style.width = "100%";
+    pad.classList.remove("running", "pop");
+    labelEl.textContent = "BAŞLA";
+    hintEl.textContent = `${duration} saniyede kaç kez tıklayabilirsin?`;
+    resultEl.hidden = true;
+    resultEl.innerHTML = "";
+    durButtons.forEach(b => b.classList.toggle("on", Number(b.dataset.sec) === duration));
+    const title = document.getElementById("cpsBoardTitle");
+    if (title) title.textContent = `CPS sıralaması · ${duration} sn`;
+    loadCpsBoard(duration);
+  }
+
+  function start() {
+    if (phase === "run") return;
+    phase = "run";
+    clicks = 0;
+    startTs = performance.now();
+    const ms = duration * 1000;
+    resultEl.hidden = true;
+    resultEl.innerHTML = "";
+    pad.classList.add("running");
+    labelEl.textContent = "TIKLA!";
+    hintEl.textContent = "Hızlı ol, süre işliyor";
+    timeEl.textContent = duration.toFixed(2);
+    clicksEl.textContent = "0";
+    rateEl.textContent = "0.0";
+    barEl.style.width = "100%";
+    const loop = () => {
+      if (phase !== "run") return;
+      const left = Math.max(0, ms - (performance.now() - startTs));
+      timeEl.textContent = (left / 1000).toFixed(2);
+      barEl.style.width = (left / ms * 100).toFixed(1) + "%";
+      if (left > 0) raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    endTimer = setTimeout(finish, ms);
+  }
+
+  function hit() {
+    if (phase !== "run") return;
+    clicks++;
+    clicksEl.textContent = nfmt(clicks);
+    const elapsed = Math.max(0.2, (performance.now() - startTs) / 1000);
+    rateEl.textContent = (clicks / elapsed).toFixed(1);
+    pad.classList.remove("pop");
+    void pad.offsetWidth;
+    pad.classList.add("pop");
+  }
+
+  async function finish() {
+    if (phase !== "run") return;
+    phase = "done";
+    cancelAnimationFrame(raf);
+    clearTimeout(endTimer);
+    const sec = duration;
+    const cps = clicks / sec;
+    timeEl.textContent = "0.00";
+    clicksEl.textContent = nfmt(clicks);
+    rateEl.textContent = cps.toFixed(1);
+    barEl.style.width = "0%";
+    pad.classList.remove("running", "pop");
+    labelEl.textContent = "TEKRAR";
+    hintEl.textContent = "Rekorunu geliştir";
+    const prev = readBest(sec);
+    const newBest = clicks > prev;
+    if (newBest) { try { localStorage.setItem(bestKey(sec), String(clicks)); } catch {} }
+    bestEl.textContent = nfmt(Math.max(prev, clicks));
+    resultEl.hidden = false;
+    resultEl.innerHTML = `<div class="cps-result-main"><b>${nfmt(clicks)}</b><span>tık</span><em>${cps.toFixed(1)} CPS</em></div>
+      <div class="cps-result-side">
+        ${newBest ? `<span class="cps-new">Yeni kişisel rekor!</span>` : `<span>Kişisel rekor: ${nfmt(prev)}</span>`}
+        <span>${sec} sn test</span>
+        ${state.user
+          ? (isBanned() ? `<span>Banlı olduğun için kaydedilmedi.</span>` : `<span class="cps-save" id="cpsSave">Kaydediliyor…</span>`)
+          : `<a class="btn primary sm" href="#/cps" data-act="open-auth">Rekoru kaydetmek için giriş yap</a>`}
+      </div>`;
+    if (state.user && !isBanned()) {
+      try {
+        const r = await backend.saveCps(clicks, sec);
+        if (currentView.name !== "cps" || duration !== sec) return;
+        const saveEl = document.getElementById("cpsSave");
+        if (saveEl) saveEl.textContent = r && r.saved ? "Rekorun kaydedildi." : `Kayıtlı rekorun daha yüksek (${nfmt(r.best)}).`;
+        if (r && r.saved) {
+          toast(`${sec} sn rekorun kaydedildi!`);
+          await loadCpsBoard(sec);
+          const first = document.querySelector(".cps-p1.me");
+          if (first) first.classList.add("cps-champ");
+        }
+      } catch (e) {
+        if (currentView.name !== "cps" || duration !== sec) return;
+        const saveEl = document.getElementById("cpsSave");
+        if (saveEl) saveEl.textContent = e.message || "Kaydedilemedi.";
+      }
+    }
+  }
+
+  durButtons.forEach(b => b.addEventListener("click", () => {
+    const sec = Number(b.dataset.sec);
+    if (sec !== duration) resetTo(sec);
+  }));
+
+  resetTo(5);
+
+  pad.addEventListener("pointerdown", ev => {
+    ev.preventDefault();
+    if (phase === "run") hit();
+    else start();
+  });
+  pad.addEventListener("keydown", ev => {
+    if (ev.key !== " " && ev.key !== "Enter") return;
+    ev.preventDefault();
+    if (phase === "run") hit();
+    else start();
+  });
+}
+
 /* ==================== üyeler ==================== */
 function memberCards(users) {
   if (!users.length) return emptyBox("Üye bulunamadı.");
@@ -1053,8 +1346,11 @@ async function renderProfile(id) {
   const isSelf = state.user && state.user.uid === id;
   const r = rankOf(p);
   const secret = isSelf && eggUnlocked();
+  const cover = imgSrc(p.banner);
   app.innerHTML = `${crumbs([`<a href="#/uyeler">Üyeler</a>`, esc(p.name)])}
-  <div class="profile-head page-card">
+  <div class="profile-card page-card" style="--rank-color:${r.cur.color}">
+    <div class="profile-cover">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</div>
+    <div class="profile-head">
     <div class="profile-avatar rank-ring" style="--rank-color:${r.cur.color}">${avatar(p.name, p.avatar)}</div>
     <div class="profile-main">
       <h1>${esc(p.name)} <span class="badge${role.cls}">${role.label}</span>${selfBan ? `<span class="badge banned">Banlı</span>` : ""}${rankChip(p, { full: true, big: true })}${secret ? `<span class="rank secret" title="Easter egg">GİZLİ AVCİ</span>` : ""}</h1>
@@ -1075,16 +1371,31 @@ async function renderProfile(id) {
         <div class="rank-bar"><span style="width:${r.prog}%"></span></div>
         <div class="rank-foot">${r.next ? `Sonraki rütbe <b>${esc(r.next.name)}</b> · ${nfmt(r.toNext)} puan kaldı` : `En yüksek rütbedesin.`} <a href="#/rutbeler">Tüm rütbeler</a></div>
       </div>
-      ${isSelf ? `<div class="profile-actions"><a class="btn primary sm" href="#/ayarlar">Profili düzenle</a></div>` : ""}
+      <div class="profile-actions">
+        ${isSelf ? `<a class="btn primary sm" href="#/ayarlar">Profili düzenle</a>` : ""}
+        <button type="button" class="btn ghost sm" id="shareProfile">Profili paylaş</button>
+      </div>
       ${selfBan ? `<p class="ban-inline">Hesabın askıya alındı${state.ban.reason ? ": " + esc(state.ban.reason) : "."} Bitiş: ${esc(state.ban.until ? fullDate(state.ban.until) : "süresiz")}.</p>` : ""}
     </div>
+    </div>
   </div>
+  ${isSelf ? (() => {
+    const filled = [p.avatar, p.banner, p.bio, p.location, p.website, p.signature].filter(Boolean).length;
+    const pct = Math.round(filled / 6 * 100);
+    return pct < 100 ? `<div class="profile-tip"><span>Profilin %${pct} tamamlandı. Banner, avatar ve detaylarla profili güçlendir.</span><a class="btn ghost sm" href="#/ayarlar">Tamamla</a></div>` : "";
+  })() : ""}
   ${p.signature ? `<div class="page-card sig-card"><h3>İmza</h3><div class="prose">${plainToHtml(p.signature)}</div></div>` : ""}
   <section class="block">
     <div class="block-head"><h2>${esc(p.name)} kullanıcısının konuları</h2><span class="sub-count">${nfmt(topics.length)} konu</span></div>
     ${topics.map(topicRow).join("") || emptyBox("Henüz konu açmamış.")}
   </section>`;
   renderFoot();
+  const shareBtn = document.getElementById("shareProfile");
+  if (shareBtn) shareBtn.onclick = async () => {
+    const link = location.href.split("#")[0] + "#/uye/" + encodeURIComponent(id);
+    try { await navigator.clipboard.writeText(link); toast("Profil bağlantısı kopyalandı."); }
+    catch { toast("Bağlantı kopyalanamadı; adres çubuğundan paylaşabilirsin.", true); }
+  };
 }
 
 /* ==================== hesap ayarları ==================== */
@@ -1095,18 +1406,44 @@ function renderSettings() {
     return;
   }
   const p = myProfile();
+  const bannerSrc = imgSrc(p.banner);
   app.innerHTML = `${crumbs(["Hesap ayarları"])}
-  <div class="page-head"><div><h1>Hesap ayarları</h1><div class="sub">Görünen ad, avatar, biyografi ve imza</div></div></div>
+  <div class="page-head"><div><h1>Hesap ayarları</h1><div class="sub">Banner, avatar, biyografi ve imza — hepsi dosyadan</div></div></div>
   <div class="settings-grid">
     <div class="page-card">
-      <form class="form" id="profileForm">
+      <form class="form" id="profileForm" data-profile="${state.profile ? 1 : 0}">
         <div class="settings-preview">
-          <span id="avPrev">${avatar(p.name, p.avatar)}</span>
-          <span class="hint">Avatar, bağlantı (URL) ile eklenir. Dosya yükleme yoktur.</span>
+          <div class="banner-preview" id="bannerPrev">
+            <img id="bannerPrevImg" alt=""${bannerSrc ? ` src="${esc(bannerSrc)}"` : " hidden"}>
+          </div>
+          <div class="settings-preview-row">
+            <span id="avPrev">${avatar(p.name, p.avatar)}</span>
+            <div class="settings-preview-main">
+              <b id="namePrev">${esc(p.name || "?")}</b>
+              <small class="hint">JPG, PNG, WEBP veya GIF yükle. Görseller otomatik küçültülür; bağlantı gerekmez.</small>
+            </div>
+          </div>
+          <div class="profile-fill" aria-hidden="true"><span id="fillBar"></span></div>
+          <small class="hint" id="fillText">Profil doluluğu</small>
         </div>
         <div class="form-grid">
           <div class="field"><label for="pName">Görünen ad *</label><input id="pName" maxlength="40" value="${esc(p.name || "")}" required></div>
-          <div class="field"><label for="pAvatar">Avatar bağlantısı</label><input id="pAvatar" maxlength="500" value="${esc(p.avatar || "")}" placeholder="https://.../avatar.png"></div>
+        </div>
+        <div class="media-field">
+          <div class="field">
+            <label>Banner <span class="hint">(1600×640 önerilir)</span></label>
+            <div class="media-actions">
+              <label class="btn ghost sm">Dosya seç<input type="file" id="pBannerFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+              <button type="button" class="btn ghost sm" id="pBannerClear">Kaldır</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Avatar <span class="hint">(kare görsel)</span></label>
+            <div class="media-actions">
+              <label class="btn ghost sm">Dosya seç<input type="file" id="pAvatarFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+              <button type="button" class="btn ghost sm" id="pAvatarClear">Kaldır</button>
+            </div>
+          </div>
         </div>
         <div class="field"><label for="pBio">Biyografi</label><textarea id="pBio" maxlength="400" style="min-height:6rem" placeholder="Kendinden kısaca bahset">${esc(p.bio || "")}</textarea></div>
         <div class="form-grid">
@@ -1134,10 +1471,61 @@ function renderSettings() {
   renderFoot();
 
   const nameI = document.getElementById("pName");
-  const avI = document.getElementById("pAvatar");
-  const refreshAv = () => { document.getElementById("avPrev").innerHTML = avatar(nameI.value.trim() || "?", avI.value.trim()); };
-  nameI.addEventListener("input", refreshAv);
-  avI.addEventListener("input", refreshAv);
+  const bioI = document.getElementById("pBio");
+  const locI = document.getElementById("pLocation");
+  const webI = document.getElementById("pWebsite");
+  const sigI = document.getElementById("pSignature");
+  const avPrev = document.getElementById("avPrev");
+  const namePrev = document.getElementById("namePrev");
+  const bannerPrevImg = document.getElementById("bannerPrevImg");
+  const fillBar = document.getElementById("fillBar");
+  const fillText = document.getElementById("fillText");
+  let avatarVal = p.avatar || "";
+  let bannerVal = p.banner || "";
+
+  const paint = () => {
+    const name = nameI.value.trim() || "?";
+    avPrev.innerHTML = avatar(name, avatarVal);
+    namePrev.textContent = name;
+    const src = imgSrc(bannerVal);
+    if (src) { bannerPrevImg.src = src; bannerPrevImg.hidden = false; }
+    else { bannerPrevImg.removeAttribute("src"); bannerPrevImg.hidden = true; }
+    const checks = [
+      nameI.value.trim().length >= 2, !!avatarVal, !!bannerVal,
+      !!bioI.value.trim(), !!locI.value.trim(), !!webI.value.trim(), !!sigI.value.trim()
+    ];
+    const pct = Math.round(checks.filter(Boolean).length / checks.length * 100);
+    fillBar.style.width = pct + "%";
+    fillText.textContent = `Profil doluluğu %${pct}`;
+  };
+  nameI.addEventListener("input", paint);
+  [bioI, locI, webI, sigI].forEach(el => el.addEventListener("input", paint));
+
+  const bannerFile = document.getElementById("pBannerFile");
+  bannerFile.addEventListener("change", async () => {
+    const file = bannerFile.files && bannerFile.files[0];
+    bannerFile.value = "";
+    if (!file) return;
+    try {
+      bannerVal = await compressImageFile(file, 1600, 640, 0.8, 450000);
+      paint();
+      toast("Banner hazır; kaydetmeyi unutma.");
+    } catch (e) { toast(e.message || "Banner yüklenemedi.", true); }
+  });
+  const avatarFile = document.getElementById("pAvatarFile");
+  avatarFile.addEventListener("change", async () => {
+    const file = avatarFile.files && avatarFile.files[0];
+    avatarFile.value = "";
+    if (!file) return;
+    try {
+      avatarVal = await compressImageFile(file, 320, 320, 0.85, 80000);
+      paint();
+      toast("Avatar hazır; kaydetmeyi unutma.");
+    } catch (e) { toast(e.message || "Avatar yüklenemedi.", true); }
+  });
+  document.getElementById("pBannerClear").onclick = () => { bannerVal = ""; paint(); };
+  document.getElementById("pAvatarClear").onclick = () => { avatarVal = ""; paint(); };
+  paint();
 
   document.getElementById("copyUid").onclick = async () => {
     try { await navigator.clipboard.writeText(state.user.uid); toast("UID kopyalandı."); }
@@ -1148,13 +1536,14 @@ function renderSettings() {
     ev.preventDefault();
     const name = nameI.value.trim();
     if (name.length < 2) return toast("Görünen ad en az 2 karakter olmalı.", true);
-    let website = document.getElementById("pWebsite").value.trim();
+    if (avatarVal && !imgSrc(avatarVal)) return toast("Avatar görseli geçersiz.", true);
+    if (bannerVal && !imgSrc(bannerVal)) return toast("Banner görseli geçersiz.", true);
+    let website = webI.value.trim();
     if (website && !/^https?:\/\//i.test(website)) website = "https://" + website;
     if (website && !httpUrl(website)) return toast("Web sitesi geçerli bir adres olmalı.", true);
     const patch = {
-      name, avatar: avI.value.trim(), bio: document.getElementById("pBio").value.trim(),
-      location: document.getElementById("pLocation").value.trim(), website,
-      signature: document.getElementById("pSignature").value.trim()
+      name, avatar: avatarVal, banner: bannerVal, bio: bioI.value.trim(),
+      location: locI.value.trim(), website, signature: sigI.value.trim()
     };
     const btn = ev.target.querySelector('button[type="submit"]');
     btn.disabled = true;
