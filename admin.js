@@ -2,6 +2,15 @@
 /* DonanımAvcısı — yönetim paneli (Firebase Auth + Firestore; demo modda tarayıcı) */
 const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, imgSrc } = DA.helpers;
 
+// Uzun basma / sağ tık menüsü uygulamadan dışarı çıkış yolu açıyordu; form alanları hariç engelle
+document.addEventListener("contextmenu", (e) => {
+  if (e.target.closest("input, textarea, [contenteditable='true']")) return;
+  e.preventDefault();
+});
+document.addEventListener("dragstart", (e) => {
+  if (e.target.closest("a, img")) e.preventDefault();
+});
+
 const view = document.getElementById("view");
 const userbox = document.getElementById("userbox");
 const modePill = document.getElementById("modePill");

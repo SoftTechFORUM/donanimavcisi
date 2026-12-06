@@ -2,6 +2,15 @@
 /* DonanımAvcısı — forum ön yüzü */
 const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, httpUrl, imgSrc } = DA.helpers;
 
+// Uzun basma / sağ tık menüsü uygulamadan dışarı çıkış yolu açıyordu; form alanları hariç engelle
+document.addEventListener("contextmenu", (e) => {
+  if (e.target.closest("input, textarea, [contenteditable='true']")) return;
+  e.preventDefault();
+});
+document.addEventListener("dragstart", (e) => {
+  if (e.target.closest("a, img")) e.preventDefault();
+});
+
 const app = document.getElementById("app");
 const qInput = document.getElementById("q");
 const authbox = document.getElementById("authbox");
@@ -138,6 +147,7 @@ function renderFoot() {
     <a href="#/uyeler">Üyeler</a>
     ${state.user ? `<a href="#/ayarlar">Hesabım</a>` : ""}
     ${state.isAdmin ? `<a href="admin.html">Yönetim paneli</a>` : `<a href="admin.html">Yönetim</a>`}
+    <a href="donanimavcisi.apk" download>Android uygulaması</a>
     <span>© ${new Date().getFullYear()}</span>
   </div>`;
 }
