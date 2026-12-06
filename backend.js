@@ -230,6 +230,15 @@
     return {
       mode: "demo",
       getDataError: () => "",
+      async diagnose() {
+        return [
+          { name: "config/site okuma", ok: true },
+          { name: "news okuma", ok: true },
+          { name: "users liste", ok: true },
+          { name: "categories okuma", ok: true },
+          { name: "pages okuma", ok: true }
+        ];
+      },
       async isAdmin() { const u = currentUser(); return !!(u && roleOf(u.uid) === "admin"); },
       onAuth(cb) { subs.auth.add(cb); cb(currentUser()); return () => subs.auth.delete(cb); },
       async login(email) {
@@ -456,6 +465,9 @@
     const mapReply = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt) }; };
     const mapUser = d => { const x = d.data(); return { ...x, id: d.id, uid: x.uid || d.id, createdAt: ms(x.createdAt), updatedAt: ms(x.updatedAt) }; };
     let dataError = "";
+    let resolveAuthReady;
+    const authReady = new Promise(res => { resolveAuthReady = res; });
+    Auth.onAuthStateChanged(auth, () => resolveAuthReady());
 
     const bump = (id, field, n) => {
       if (!id) return;
@@ -590,10 +602,16 @@
       },
 
       async getProfile(id) {
-        try { const d = await F.getDoc(F.doc(db, "users", id)); return d.exists() ? mapUser(d) : null; }
+        await authReady;
+        try {
+          const d = await F.getDoc(F.doc(db, "users", id));
+          dataError = "";
+          return d.exists() ? mapUser(d) : null;
+        }
         catch (e) { dataError = e.code || e.message || "okunamadı"; return null; }
       },
       async getProfiles(ids) {
+        await authReady;
         const out = {}, list = [...new Set((ids || []).filter(Boolean))];
         for (let i = 0; i < list.length; i += 10) {
           const chunk = list.slice(i, i + 10);
@@ -601,6 +619,7 @@
           try {
             const snap = await F.getDocs(F.query(F.collection(db, "users"), F.where(F.documentId(), "in", chunk)));
             snap.docs.forEach(d => { out[d.id] = mapUser(d); });
+            dataError = "";
           } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Profiller okunamadı:", dataError); }
         }
         return out;
@@ -620,12 +639,35 @@
         return { id: u.uid, uid: u.uid, ...data };
       },
       async listUsers() {
+        await authReady;
         try {
           const snap = await F.getDocs(F.query(F.collection(db, "users"), F.limit(500)));
+          dataError = "";
           return snap.docs.map(mapUser).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Üyeler okunamadı:", dataError); return []; }
       },
       getDataError: () => dataError,
+      async diagnose() {
+        await authReady;
+        const checks = [];
+        const run = async (name, fn) => {
+          try { await fn(); checks.push({ name, ok: true }); }
+          catch (e) { checks.push({ name, ok: false, error: (e && (e.code || e.message)) || "hata" }); }
+        };
+        await run("config/site okuma", () => F.getDoc(F.doc(db, "config", "site")));
+        await run("news okuma", () => F.getDocs(F.query(F.collection(db, "news"), F.limit(1))));
+        await run("users liste", () => F.getDocs(F.query(F.collection(db, "users"), F.limit(1))));
+        await run("categories okuma", () => F.getDocs(F.query(F.collection(db, "categories"), F.limit(1))));
+        await run("pages okuma", () => F.getDocs(F.query(F.collection(db, "pages"), F.limit(1))));
+        const u = auth.currentUser;
+        if (u) {
+          await run("admins kaydın", () => F.getDoc(F.doc(db, "admins", u.uid)));
+          const own = await F.getDoc(F.doc(db, "users", u.uid)).catch(() => null);
+          if (own) await run("users kendi profilini güncelleme", () =>
+            F.setDoc(F.doc(db, "users", u.uid), { updatedAt: F.serverTimestamp() }, { merge: true }));
+        }
+        return checks;
+      },
       async getUserTopics(id) {
         try {
           const snap = await F.getDocs(F.query(F.collection(db, "topics"), F.where("authorUid", "==", id), F.limit(40)));
@@ -633,6 +675,7 @@
         } catch { return []; }
       },
       async getBan(id) {
+        await authReady;
         try {
           const d = await F.getDoc(F.doc(db, "bans", id));
           if (!d.exists()) return null;

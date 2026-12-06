@@ -524,7 +524,7 @@ function dataErrorBanner() {
 
 function syncDataError() {
   const err = backend && backend.getDataError ? backend.getDataError() : "";
-  if (err && err !== state.dataError) { state.dataError = err; renderBanners(); }
+  if (err !== state.dataError) { state.dataError = err; renderBanners(); }
 }
 
 function siteAnnouncement() {
@@ -932,6 +932,7 @@ async function renderMembers() {
   app.innerHTML = `<p class="skeleton">Üyeler yükleniyor…</p>`;
   let users = [];
   try { users = await backend.listUsers(); } catch {}
+  syncDataError();
   if (currentView.name !== "members") return;
   state.members = users || [];
   state.memberCount = state.members.length;

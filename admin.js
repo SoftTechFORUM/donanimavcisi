@@ -189,9 +189,13 @@ function renderLogin() {
 }
 
 function renderDenied() {
+  const guestNote = state.user.guest
+    ? `<p class="lead" style="font-size:.84rem"><b>Misafir hesabı yönetici olamaz.</b> Çıkış yapıp yönetici e-postanla giriş yap.</p>`
+    : "";
   view.innerHTML = `<section class="login-card">
     <h1>Yönetici yetkisi yok</h1>
     <p class="lead"><b>${esc(state.user.name)}</b> hesabıyla giriş yaptın ama bu hesap yönetici listesinde değil.</p>
+    ${guestNote}
     <div class="kv" style="margin:.6rem 0 .9rem">UID: <span class="uid">${esc(state.user.uid)}</span><button class="btn sm" data-copy-uid="${esc(state.user.uid)}">Kopyala</button></div>
     <p class="lead" style="font-size:.84rem">Firestore → <b>admins</b> koleksiyonu → yeni belge, Document ID alanına yukarıdaki UID'yi yaz. Sonra sayfayı yenile.</p>
     <button class="btn ghost" id="deniedLogout">Çıkış</button>
@@ -450,6 +454,7 @@ async function renderUsers() {
   await fetchMembers();
   if (state.section !== "users" || !content()) return;
   const activeBans = state.bans.filter(banActive);
+  const permErr = /permission-denied/i.test(String(backend.getDataError ? backend.getDataError() : ""));
   content().innerHTML = `
     <div class="page-head">
       <div><h1>Üyeler</h1><div class="sub">${nfmt(state.users.length)} üye · ${nfmt(state.admins.length)} yönetici · ${nfmt(state.mods.length)} moderatör · ${nfmt(activeBans.length)} aktif ban</div></div>
@@ -465,6 +470,7 @@ async function renderUsers() {
         <div class="search users-search"><input id="userSearch" placeholder="Ad veya UID ara..." autocomplete="off"></div>
       </div>
     </div>
+    ${permErr ? `<div class="admin-card" style="border-color:#b45309"><h2 style="color:#fbbf24">Veri izni hatası (permission-denied)</h2><p class="kv" style="display:block;margin:0">Firestore güvenlik kuralları güncel değil; üye listesi okunamıyor. <b>Kurulum → “Bağlantıyı test et”</b> ile engellenen koleksiyonu gör, kuralları yeniden yayınla.</p></div>` : ""}
     <div class="admin-card">
       <h2>Kullanıcılar</h2>
       <div id="userRows">${state.users.map(userRowHtml).join("") || `<p class="mini-empty">Üye yok.</p>`}</div>
@@ -1134,6 +1140,8 @@ async function renderSetup() {
   const configured = DA.configured(cfg);
   const pid = cfg.projectId || "";
   const base = pid ? `https://console.firebase.google.com/project/${encodeURIComponent(pid)}` : "";
+  let rulesText = "";
+  try { const rr = await fetch("firebase-rules.txt", { cache: "no-store" }); if (rr.ok) rulesText = await rr.text(); } catch {}
   const alert = backend.initError
     ? `<div class="demo-banner err-banner"><span>⚠️</span><div><b>Firebase başlatılamadı:</b> ${esc(backend.initError)}</div></div>`
     : "";
@@ -1148,6 +1156,16 @@ async function renderSetup() {
         <button class="btn sm" data-copy-uid="${esc(state.user.uid)}">Kopyala</button></div>
       <div style="margin-top:.8rem"><button class="btn sm" id="diagBtn">Bağlantıyı test et</button></div>
       <pre class="code" id="diagOut" hidden style="margin-top:.6rem"></pre>
+    </div>
+    <div class="admin-card">
+      <h2>Güvenlik kuralları (firebase-rules.txt)</h2>
+      <p class="kv" style="display:block;margin:0 0 .6rem">Kuralların <b>tamamı</b> yayınlanmazsa üyeler, profiller ve Site kurucu <b>permission-denied</b> verir. Kopyala → Firestore → Rules → yapıştır → <b>Publish</b>.</p>
+      <p style="display:flex;gap:.4rem;flex-wrap:wrap;margin:0">
+        <button class="btn sm" id="copyRules">Kuralları kopyala</button>
+        ${base ? `<a class="btn sm ghost" href="${base}/firestore/rules" target="_blank" rel="noopener">Kurallar sayfasını aç</a>` : ""}
+      </p>
+      <details style="margin-top:.6rem"><summary style="cursor:pointer;font-size:.83rem;color:var(--muted)">Kural metnini göster</summary>
+        <pre class="code" id="rulesText" style="margin-top:.5rem">${esc(rulesText || "firebase-rules.txt okunamadı")}</pre></details>
     </div>
     <div class="admin-card">
       <h2>Menüler değişti: “Build” artık yok</h2>
@@ -1188,6 +1206,8 @@ async function renderSetup() {
       <p class="kv" style="display:block;margin:.6rem 0 0">Ayrıntılı anlatım: depodaki <b>README.md</b> → Firebase kurulumu.</p>
     </div>`;
   content().querySelectorAll("[data-copy-uid]").forEach(b => b.onclick = () => copyText(b.dataset.copyUid));
+  const copyRulesBtn = document.getElementById("copyRules");
+  if (copyRulesBtn) copyRulesBtn.onclick = () => copyText(rulesText || "firebase-rules.txt bulunamadı");
   document.getElementById("diagBtn").onclick = async () => {
     const out = document.getElementById("diagOut");
     out.hidden = false;
@@ -1198,11 +1218,19 @@ async function renderSetup() {
         : "Demo modundasın; gerçek Firebase bağlantısı yok. firebase-config.json’u doldurup siteyi yenile.";
       return;
     }
-    try {
-      await backend.getConfig();
-      out.textContent = "Başarılı: Firestore okunabiliyor (config/site).";
-    } catch (e) {
-      out.textContent = "Hata: " + DA.helpers.authErrMsg(e) + (e && e.code ? " [" + e.code + "]" : "");
+    if (!backend.diagnose) {
+      try {
+        await backend.getConfig();
+        out.textContent = "Başarılı: Firestore okunabiliyor (config/site).";
+      } catch (e) {
+        out.textContent = "Hata: " + DA.helpers.authErrMsg(e) + (e && e.code ? " [" + e.code + "]" : "");
+      }
+      return;
+    }
+    const checks = await backend.diagnose();
+    out.textContent = checks.map(c => (c.ok ? "✓ " : "✗ ") + c.name + (c.ok ? "" : " → " + c.error)).join("\n");
+    if (checks.some(c => !c.ok && String(c.error).includes("permission-denied"))) {
+      out.textContent += "\n\nKurallar güncel değil. Yukarıdaki “Kuralları kopyala” düğmesiyle metni al, Firebase Console → Firestore → Rules → Publish et, sonra sayfayı yenile.";
     }
   };
 }
