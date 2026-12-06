@@ -23,6 +23,16 @@ Kurulum yapılmadan site **demo modunda** çalışır: tüm veriler o tarayıcı
 3. **Settings → Pages** → Source: **Deploy from a branch** → branch **main**, klasör **/ (root)**.
 4. Site bir iki dakika içinde `https://KULLANICI_ADIN.github.io/donanimavcisi/` adresinde açılır.
 
+### Android uygulaması (PWA / PWABuilder)
+
+Site kurulabilir bir PWA'dır: `manifest.json`, `sw.js` ve `images/icon-*.png` bunu sağlar. Mağaza hesabı açmadan APK üretmek için:
+
+1. Bu dosyaları GitHub'a yükleyip Pages'in yayınlanmasını bekle.
+2. `https://www.pwabuilder.com` adresine site adresini gir, **Package for stores → Android** seç.
+3. Paket kimliği (örn. `io.github.donanimavcisi.twa`) ve uygulama adını gir; **yeni imza anahtarı** oluştur ve indirilen keystore'u sakla (güncellemelerde aynı anahtar gerekir).
+4. Zip içindeki `.apk` doğrudan telefona kurulabilir, `.aab` Play Store içindir.
+5. Adres çubuğu olmadan tam ekran için PWABuilder'ın verdiği `assetlinks.json` dosyasını alan adının kökünde yayınla: `https://KULLANICI.github.io/.well-known/assetlinks.json`. Bu adres proje klasörünün altında olmadığı için `KULLANICI.github.io` adlı ayrı bir depo gerekir; o depoya `.nojekyll` eklemeyi unutma.
+
 ## Firebase kurulumu (çok kullanıcılı forum için)
 
 Demo modu yalnızca tek tarayıcıda çalışır. Herkesin paylaşım yapabilmesi için Firebase gerekir (ücretsiz Spark planı yeterlidir).
@@ -130,7 +140,9 @@ admin.js            panel mantığı
 admin.css           panel stilleri
 firebase-config.json  Firebase web config (boşsa demo modu)
 firebase-rules.txt    Firestore güvenlik kuralları
-images/             logo.png ve favicon.png
+manifest.json       PWA/Android uygulama tanımı
+sw.js               service worker (önbelleksiz, ağdan taze yükleme)
+images/             logo, favicon ve uygulama ikonları
 posts/              eski yazılar (içe aktarma kaynağı)
 .nojekyll           GitHub Pages'in Jekyll'i atlaması için
 ```

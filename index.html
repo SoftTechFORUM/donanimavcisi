@@ -6,7 +6,13 @@
 <title>DonanımAvcısı — Teknoloji Forumu</title>
 <meta name="description" content="Donanım, yazılım ve teknoloji üzerine herkesin konu açabildiği topluluk forumu.">
 <meta name="theme-color" content="#0a0610">
+<link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="images/favicon.png">
+<link rel="apple-touch-icon" href="images/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DonanımAvcısı">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -38,5 +44,10 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="backend.js"></script>
 <script src="app.js"></script>
+<script>
+if ("serviceWorker" in navigator) {
+  addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
+</script>
 </body>
 </html>
