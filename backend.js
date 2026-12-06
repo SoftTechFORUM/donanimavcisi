@@ -136,13 +136,31 @@
       }));
     }
     if (!raw("bans", null)) localStorage.setItem(KEY + "bans", JSON.stringify({}));
+    if (!raw("roles", null)) localStorage.setItem(KEY + "roles", JSON.stringify({ "demo-yonetim": "admin" }));
+    else {
+      const seedRoles = raw("roles", {});
+      if (seedRoles["demo-yonetim"] !== "admin") { seedRoles["demo-yonetim"] = "admin"; localStorage.setItem(KEY + "roles", JSON.stringify(seedRoles)); }
+    }
     if (!raw("accounts", null)) localStorage.setItem(KEY + "accounts", JSON.stringify({}));
+    const seedAccounts = raw("accounts", {});
+    if (!seedAccounts["admin@demo.local"] || seedAccounts["admin@demo.local"].uid !== "demo-yonetim") {
+      seedAccounts["admin@demo.local"] = { uid: "demo-yonetim", name: "DonanımAvcısı" };
+      localStorage.setItem(KEY + "accounts", JSON.stringify(seedAccounts));
+    }
 
     const getCats = () => raw("categories", []).slice().sort((a, b) => a.order - b.order);
     const getTopics = () => raw("topics", []).slice().sort((a, b) => (b.lastReplyAt || 0) - (a.lastReplyAt || 0));
     const getReplies = id => raw("replies." + id, []).slice().sort((a, b) => a.createdAt - b.createdAt);
     const currentUser = () => raw("auth", null);
     const getUsers = () => raw("users", {});
+    const getRoles = () => raw("roles", {});
+    const roleOf = id => getRoles()[id] || "member";
+    const setRoleData = (id, role) => {
+      const roles = getRoles();
+      if (role === "admin" || role === "mod") roles[id] = role;
+      else delete roles[id];
+      put("roles", roles);
+    };
     const activeBanOf = id => {
       const b = raw("bans", {})[id];
       if (!b) return null;
@@ -168,17 +186,18 @@
 
     return {
       mode: "demo",
-      async isAdmin() { const u = currentUser(); return !!(u && u.isAdmin); },
+      async isAdmin() { const u = currentUser(); return !!(u && roleOf(u.uid) === "admin"); },
       onAuth(cb) { subs.auth.add(cb); cb(currentUser()); return () => subs.auth.delete(cb); },
       async login(email) {
         const key = String(email || "").toLowerCase();
         const accounts = raw("accounts", {});
+        if (key === "admin@demo.local") accounts[key] = { uid: "demo-yonetim", name: "DonanımAvcısı" };
         if (!accounts[key]) {
           accounts[key] = { uid: "uy-" + uid(), name: String(email || "").split("@")[0] || "Üye" };
-          put("accounts", accounts);
         }
+        put("accounts", accounts);
         const a = accounts[key];
-        const u = { uid: a.uid, name: a.name, email, guest: false, isAdmin: true };
+        const u = { uid: a.uid, name: a.name, email, guest: false };
         put("auth", u); ensureProfile(u); return u;
       },
       async register(name, email) {
@@ -188,7 +207,7 @@
         a.name = name || a.name;
         accounts[key] = a;
         put("accounts", accounts);
-        const u = { uid: a.uid, name: a.name, email, guest: false, isAdmin: true };
+        const u = { uid: a.uid, name: a.name, email, guest: false };
         put("auth", u);
         const p = ensureProfile(u);
         const users = getUsers();
@@ -197,7 +216,7 @@
         return u;
       },
       async guest(name) {
-        const u = { uid: "ms-" + uid(), name, guest: true, isAdmin: false };
+        const u = { uid: "ms-" + uid(), name, guest: true };
         put("auth", u); ensureProfile(u); return u;
       },
       async logout() { del("auth"); },
@@ -238,6 +257,9 @@
         bumpUser(u.uid, "replyCount", 1);
       },
       async deleteTopic(topicId) {
+        const cu = currentUser(); const role = cu ? roleOf(cu.uid) : "";
+        if (role !== "admin" && role !== "mod") throw new Error("Yetkin yok.");
+        if (activeBanOf(cu.uid)) throw new Error("Hesabın askıya alındı.");
         const topics = raw("topics", []);
         const t = topics.find(x => x.id === topicId);
         del("replies." + topicId);
@@ -245,6 +267,9 @@
         if (t && t.authorUid) bumpUser(t.authorUid, "topicCount", -1);
       },
       async deleteReply(topicId, replyId) {
+        const cu = currentUser(); const role = cu ? roleOf(cu.uid) : "";
+        if (role !== "admin" && role !== "mod") throw new Error("Yetkin yok.");
+        if (activeBanOf(cu.uid)) throw new Error("Hesabın askıya alındı.");
         const list = raw("replies." + topicId, []);
         const r = list.find(x => x.id === replyId);
         put("replies." + topicId, list.filter(x => x.id !== replyId));
@@ -283,7 +308,7 @@
       async listBans() { return Object.entries(raw("bans", {})).map(([id, b]) => ({ id, uid: id, ...b })); },
       async banUser(id, { reason, days } = {}) {
         const cu = currentUser();
-        if (!cu || !cu.isAdmin) throw new Error("Yönetici yetkisi gerekli.");
+        if (!cu || roleOf(cu.uid) !== "admin") throw new Error("Yönetici yetkisi gerekli.");
         if (id === cu.uid) throw new Error("Kendi hesabını banlayamazsın.");
         const bans = raw("bans", {});
         bans[id] = {
@@ -293,12 +318,28 @@
         };
         put("bans", bans);
       },
-      async unbanUser(id) { const bans = raw("bans", {}); delete bans[id]; put("bans", bans); },
-      async listAdmins() {
-        const ids = ["demo-yonetim", ...Object.values(raw("accounts", {})).map(a => a.uid)];
-        return [...new Set(ids)];
+      async unbanUser(id) {
+        const cu = currentUser();
+        if (!cu || roleOf(cu.uid) !== "admin") throw new Error("Yönetici yetkisi gerekli.");
+        const bans = raw("bans", {}); delete bans[id]; put("bans", bans);
       },
-      async setAdmin() { throw new Error("Rol yönetimi yalnızca Firebase modunda çalışır."); },
+      async listAdmins() {
+        return Object.entries(getRoles()).filter(([, r]) => r === "admin").map(([id]) => id);
+      },
+      async listMods() {
+        return Object.entries(getRoles()).filter(([, r]) => r === "mod").map(([id]) => id);
+      },
+      async setRole(id, role) {
+        const cu = currentUser();
+        if (!cu || roleOf(cu.uid) !== "admin") throw new Error("Yönetici yetkisi gerekli.");
+        if (id === cu.uid) throw new Error("Kendi rolünü değiştiremezsin.");
+        if (!["admin", "mod", "member"].includes(role)) throw new Error("Geçersiz rol.");
+        const target = getUsers()[id];
+        if (!target) throw new Error("Kullanıcı bulunamadı.");
+        if (target.guest) throw new Error("Misafir hesaplara rol verilemez.");
+        setRoleData(id, role);
+      },
+
 
       async saveCategory(cat) {
         const cats = raw("categories", []);
@@ -534,12 +575,31 @@
         try { const snap = await F.getDocs(F.collection(db, "admins")); return snap.docs.map(d => d.id); }
         catch { return []; }
       },
-      async setAdmin(id, on) {
-        if (!auth.currentUser) throw new Error("Giriş yapmalısın.");
-        if (on) await F.setDoc(F.doc(db, "admins", id), { createdAt: F.serverTimestamp() }, { merge: true });
-        else await F.deleteDoc(F.doc(db, "admins", id));
+      async listMods() {
+        try { const snap = await F.getDocs(F.collection(db, "mods")); return snap.docs.map(d => d.id); }
+        catch { return []; }
       },
-
+      async setRole(id, role) {
+        const u = auth.currentUser;
+        if (!u) throw new Error("Giriş yapmalısın.");
+        if (id === u.uid) throw new Error("Kendi rolünü değiştiremezsin.");
+        if (!["admin", "mod", "member"].includes(role)) throw new Error("Geçersiz rol.");
+        const target = await F.getDoc(F.doc(db, "users", id));
+        if (target.exists() && target.data().guest) throw new Error("Misafir hesaplara rol verilemez.");
+        const batch = F.writeBatch(db);
+        const aRef = F.doc(db, "admins", id), mRef = F.doc(db, "mods", id);
+        if (role === "admin") {
+          batch.set(aRef, { createdAt: F.serverTimestamp() }, { merge: true });
+          batch.delete(mRef);
+        } else if (role === "mod") {
+          batch.delete(aRef);
+          batch.set(mRef, { createdAt: F.serverTimestamp() }, { merge: true });
+        } else {
+          batch.delete(aRef);
+          batch.delete(mRef);
+        }
+        await batch.commit();
+      },
       async saveCategory(cat) {
         const id = cat.id || F.doc(F.collection(db, "categories")).id;
         await F.setDoc(F.doc(db, "categories", id), { name: cat.name, desc: cat.desc || "", order: Number(cat.order) || 99 }, { merge: true });

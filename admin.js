@@ -1,6 +1,6 @@
 "use strict";
 /* DonanımAvcısı — yönetim paneli (Firebase Auth + Firestore; demo modda tarayıcı) */
-const { esc, mdToHtml, avatarColor, initials, timeAgo, nfmt } = DA.helpers;
+const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, imgSrc } = DA.helpers;
 
 const view = document.getElementById("view");
 const userbox = document.getElementById("userbox");
@@ -11,17 +11,32 @@ let toastTimer = null;
 
 const state = {
   user: null,
+  profile: null,
   isAdmin: false,
   mode: "",
   section: "dashboard",
   cats: [],
   topics: [],
   pages: [],
+  users: [],
+  bans: [],
+  admins: [],
+  mods: [],
   pageEdit: null
 };
 
 /* ==================== yardımcılar ==================== */
 const content = () => document.getElementById("content");
+const avatar = (name, url) => {
+  const src = imgSrc(url);
+  return `<span class="avatar" style="--c:${avatarColor(name)}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${esc(initials(name))}</span>`;
+};
+const banActive = b => !!b && (!b.until || Number(b.until) > Date.now());
+const banOf = uid => state.bans.find(b => b.uid === uid) || null;
+const isAdminUid = uid => state.admins.includes(uid);
+const isModUid = uid => state.mods.includes(uid);
+const roleOfUid = uid => isAdminUid(uid) ? "admin" : isModUid(uid) ? "mod" : "member";
+const roleText = role => role === "admin" ? "Yönetici" : role === "mod" ? "Moderatör" : "Üye";
 const catName = id => (state.cats.find(c => c.id === id) || {}).name || id || "—";
 const slugify = s => String(s || "").toLowerCase()
   .replace(/[çğıöşüâîû]/g, c => ({ "ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u", "â": "a", "î": "i", "û": "u" }[c]))
@@ -38,12 +53,15 @@ function toast(msg, err = false) {
 function setModePill() {
   modePill.className = "mode-pill " + (state.mode === "demo" ? "demo" : "live");
   modePill.textContent = state.mode === "demo" ? "Demo modu" : "Firebase bağlı";
+  modePill.title = backend && backend.initError ? "Firebase hatası: " + backend.initError : "";
 }
 
 function renderUserbox() {
   if (!state.user) { userbox.innerHTML = ""; return; }
+  const p = state.profile || {};
+  const name = p.name || state.user.name;
   const role = state.isAdmin ? "Yönetici" : "Üye";
-  userbox.innerHTML = `<div class="userchip"><span class="avatar" style="--c:${avatarColor(state.user.name)}">${esc(initials(state.user.name))}</span><span><b>${esc(state.user.name)}</b><small>${role}</small></span></div><button class="btn ghost sm" id="adminLogout">Çıkış</button>`;
+  userbox.innerHTML = `<a class="userchip" href="index.html#/uye/${encodeURIComponent(state.user.uid)}" target="_blank" rel="noopener" title="Profilim">${avatar(name, p.avatar)}<span><b>${esc(name)}</b><small>${role}</small></span></a><button class="btn ghost sm" id="adminLogout">Çıkış</button>`;
   document.getElementById("adminLogout").onclick = async () => { try { await backend.logout(); toast("Çıkış yapıldı."); } catch (e) { toast(e.message, true); } };
 }
 
@@ -67,13 +85,18 @@ async function boot() {
 
   backend.onAuth(async u => {
     state.user = u;
+    state.profile = null;
     state.isAdmin = false;
     renderUserbox();
-    if (u) state.isAdmin = await backend.isAdmin();
+    if (u) {
+      try { state.profile = await backend.getProfile(u.uid); } catch {}
+      try { state.isAdmin = await backend.isAdmin(); } catch {}
+    }
     renderUserbox();
     if (u && state.isAdmin) {
       state.section = state.section || "dashboard";
       renderShell();
+      loadMembers();
     } else if (u) {
       renderDenied();
     } else {
@@ -82,11 +105,29 @@ async function boot() {
   });
 }
 
+async function fetchMembers() {
+  const [users, bans, admins, mods] = await Promise.all([
+    backend.listUsers().catch(() => []),
+    backend.listBans().catch(() => []),
+    backend.listAdmins().catch(() => []),
+    backend.listMods().catch(() => [])
+  ]);
+  state.users = users || [];
+  state.bans = bans || [];
+  state.admins = admins || [];
+  state.mods = mods || [];
+}
+
+async function loadMembers() {
+  await fetchMembers();
+  if (state.isAdmin && state.section === "dashboard" && content()) renderDashboard();
+}
+
 function refreshIfAdmin() {
   if (!state.isAdmin) return;
   if (!content()) { renderShell(); return; }
   const sec = state.section;
-  if (sec === "settings" || sec === "import" || sec === "cats") return;
+  if (sec === "settings" || sec === "import" || sec === "cats" || sec === "users") return;
   if (sec === "pages" && state.pageEdit) return;
   renderSection();
 }
@@ -104,13 +145,13 @@ function renderLogin() {
       <p class="err" id="loginErr" hidden></p>
     </form>
     ${state.mode === "demo" ? `<button class="btn ghost" style="margin-top:.7rem" id="demoLogin">Demo yönetici olarak gir</button>
-      <p style="font-size:.78rem;color:var(--muted2);margin:.5rem 0 0">Demo modu: şifre kontrol edilmez, e-posta girişi yönetici sayılır.</p>` : ""}
-    <details class="help"><summary>Yönetici yetkisi nasıl verilir?</summary>
+      <p style="font-size:.78rem;color:var(--muted2);margin:.5rem 0 0">Demo modu: şifre kontrol edilmez; demo yöneticisi <b>admin@demo.local</b> hesabıdır.</p>` : ""}
+    <details class="help"><summary>İlk yönetici nasıl atanır?</summary>
       <ol>
-        <li>Sitede e-posta + şifre ile hesap oluştur.</li>
+        <li>Sitede e-posta + şifre ile kayıt ol.</li>
         <li>Bu sayfada o hesapla giriş yap; ekran sana <b>UID</b> gösterecek.</li>
         <li>Firestore → <b>admins</b> koleksiyonu → belge kimliği = UID.</li>
-        <li>Sayfayı yenile; panel açılır.</li>
+        <li>Sayfayı yenile; panel açılır. Bundan sonra roller (Üye / Moderatör / Yönetici) <b>Üyeler</b> bölümünden verilir.</li>
       </ol>
     </details>
   </section>`;
@@ -124,7 +165,7 @@ function renderLogin() {
     try {
       await backend.login(document.getElementById("lEmail").value.trim(), document.getElementById("lPass").value);
     } catch (e) {
-      errBox.textContent = e.message || "Giriş başarısız.";
+      errBox.textContent = DA.helpers.authErrMsg(e);
       errBox.hidden = false;
     } finally { btn.disabled = false; }
   });
@@ -152,6 +193,7 @@ function renderShell() {
       <nav id="sideNav">
         <a href="#" data-sec="dashboard">Genel bakış</a>
         <a href="#" data-sec="mod">Moderasyon</a>
+        <a href="#" data-sec="users">Üyeler</a>
         <a href="#" data-sec="cats">Kategoriler</a>
         <a href="#" data-sec="pages">Sayfalar</a>
         <a href="#" data-sec="settings">Site ayarları</a>
@@ -177,6 +219,7 @@ function renderSection() {
   try {
     if (state.section === "dashboard") renderDashboard();
     else if (state.section === "mod") renderMod();
+    else if (state.section === "users") renderUsers();
     else if (state.section === "cats") renderCats();
     else if (state.section === "pages") renderPages();
     else if (state.section === "settings") renderSettings();
@@ -197,6 +240,10 @@ function renderDashboard() {
     <div class="stat-cards">
       <div class="scard hl"><b>${nfmt(state.topics.length)}</b><span>konu</span></div>
       <div class="scard"><b>${nfmt(totalMsgs)}</b><span>mesaj</span></div>
+      <div class="scard"><b>${nfmt(state.users.length)}</b><span>üye</span></div>
+      <div class="scard"><b>${nfmt(state.admins.length)}</b><span>yönetici</span></div>
+      <div class="scard"><b>${nfmt(state.mods.length)}</b><span>moderatör</span></div>
+      <div class="scard"><b>${nfmt(state.bans.filter(banActive).length)}</b><span>aktif ban</span></div>
       <div class="scard"><b>${nfmt(state.cats.length)}</b><span>bölüm</span></div>
       <div class="scard"><b>${nfmt(state.pages.length)}</b><span>sayfa</span></div>
     </div>
@@ -207,6 +254,7 @@ function renderDashboard() {
         <button class="btn sm" data-copy-uid="${esc(state.user.uid)}">UID kopyala</button></div>
       <div class="quick" style="margin-top:.8rem">
         <button class="btn sm" data-sec="mod">Moderasyon</button>
+        <button class="btn sm" data-sec="users">Üyeler</button>
         <button class="btn sm" data-sec="pages">Teknoloji sayfası</button>
         <button class="btn sm" data-sec="settings">Site ayarları</button>
       </div>
@@ -273,6 +321,163 @@ function renderMod() {
       catch (e) { toast(e.message || "Silinemedi.", true); b.disabled = false; }
     };
   });
+}
+
+/* ==================== üyeler ==================== */
+const dateOnly = ts => ts ? new Date(Number(ts)).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" }) : "—";
+
+function userRowHtml(u) {
+  const ban = banOf(u.uid);
+  const banned = banActive(ban);
+  const role = roleOfUid(u.uid);
+  const self = state.user && u.uid === state.user.uid;
+  const canRole = !self && !u.guest;
+  const roleSel = `<select class="role-select" data-role="${esc(u.uid)}" data-current="${role}" ${canRole ? "" : "disabled"}
+      title="${self ? "Kendi rolünü değiştiremezsin" : u.guest ? "Misafir hesaplara rol verilemez" : "Rol seç"}">
+      <option value="member"${role === "member" ? " selected" : ""}>Üye</option>
+      <option value="mod"${role === "mod" ? " selected" : ""}>Moderatör</option>
+      <option value="admin"${role === "admin" ? " selected" : ""}>Yönetici</option>
+    </select>`;
+  return `<div class="arow user-row" data-name="${esc((u.name || "").toLowerCase())}" data-uid="${esc(u.uid)}">
+    ${avatar(u.name, u.avatar)}
+    <div class="main">
+      <b>${esc(u.name)}
+        ${role === "admin" ? '<span class="badge admin">Yönetici</span>' : role === "mod" ? '<span class="badge mod">Moderatör</span>' : ""}
+        ${u.guest ? '<span class="badge guest">Misafir</span>' : ""}
+        ${banned ? '<span class="badge banned">Banlı</span>' : ""}
+        ${self ? '<span class="badge">Sen</span>' : ""}
+      </b>
+      <small>${nfmt(u.topicCount)} konu · ${nfmt(u.replyCount)} mesaj · Katılım: ${esc(dateOnly(u.createdAt))}</small>
+      <small class="uid-small">${esc(u.uid)}</small>
+    </div>
+    <div class="acts">
+      <a class="btn sm ghost" href="index.html#/uye/${encodeURIComponent(u.uid)}" target="_blank" rel="noopener">Profil</a>
+      ${roleSel}
+      ${self ? "" : banned
+        ? `<button class="btn sm" data-unban="${esc(u.uid)}">Banı kaldır</button>`
+        : `<button class="btn sm danger" data-ban="${esc(u.uid)}">Banla</button>`}
+    </div>
+  </div>`;
+}
+
+function banRowHtml(b) {
+  const u = state.users.find(x => x.uid === b.uid);
+  const active = banActive(b);
+  return `<div class="arow">
+    <div class="main"><b>${esc(u ? u.name : b.uid)} ${active ? '<span class="badge banned">Aktif</span>' : '<span class="badge">Süresi geçmiş</span>'}</b>
+      <small>Sebep: ${esc(b.reason || "—")} · ${b.until ? "Bitiş: " + esc(fullDate(b.until)) : "Süresiz"} · Veren: ${esc(b.byName || "—")} · ${timeAgo(b.createdAt)}</small></div>
+    <div class="acts"><button class="btn sm ghost" data-unban="${esc(b.uid)}">Kaldır</button></div>
+  </div>`;
+}
+
+async function renderUsers() {
+  content().innerHTML = `<p class="mini-empty">Üyeler yükleniyor…</p>`;
+  await fetchMembers();
+  if (state.section !== "users" || !content()) return;
+  const activeBans = state.bans.filter(banActive);
+  content().innerHTML = `
+    <div class="page-head">
+      <div><h1>Üyeler</h1><div class="sub">${nfmt(state.users.length)} üye · ${nfmt(state.admins.length)} yönetici · ${nfmt(state.mods.length)} moderatör · ${nfmt(activeBans.length)} aktif ban</div></div>
+      <div class="search users-search"><input id="userSearch" placeholder="Ad veya UID ara..." autocomplete="off"></div>
+    </div>
+    <div class="admin-card">
+      <h2>Kullanıcılar</h2>
+      <div id="userRows">${state.users.map(userRowHtml).join("") || `<p class="mini-empty">Üye yok.</p>`}</div>
+    </div>
+    ${state.bans.length ? `<div class="admin-card"><h2>Ban kayıtları</h2>${state.bans.map(banRowHtml).join("")}</div>` : ""}
+    ${state.mode === "demo" ? `<p class="mini-empty" style="text-align:left">Demo modunda roller yalnızca bu tarayıcıda saklanır. Demo yöneticisi <b>admin@demo.local</b> hesabıdır; diğer e-posta hesapları üye olarak başlar. Misafir hesaplara rol verilemez. Ban işlemleri demo modda da çalışır.</p>` : ""}`;
+
+  const search = document.getElementById("userSearch");
+  search.addEventListener("input", () => {
+    const q = search.value.trim().toLowerCase();
+    document.querySelectorAll("#userRows .user-row").forEach(row => {
+      row.hidden = !!q && !row.dataset.name.includes(q) && !row.dataset.uid.toLowerCase().includes(q);
+    });
+  });
+
+  content().querySelectorAll("[data-ban]").forEach(b => {
+    b.onclick = () => openBanDialog(state.users.find(u => u.uid === b.dataset.ban));
+  });
+  content().querySelectorAll("[data-unban]").forEach(b => {
+    b.onclick = async () => {
+      if (!confirm("Bu kullanıcının banı kaldırılsın mı?")) return;
+      b.disabled = true;
+      try {
+        await backend.unbanUser(b.dataset.unban);
+        toast("Ban kaldırıldı.");
+        renderUsers();
+      } catch (e) { toast(e.message || "Ban kaldırılamadı.", true); b.disabled = false; }
+    };
+  });
+  content().querySelectorAll("[data-role]").forEach(sel => {
+    sel.onchange = async () => {
+      const uid = sel.dataset.role;
+      const old = sel.dataset.current;
+      const role = sel.value;
+      if (role === old) return;
+      const u = state.users.find(x => x.uid === uid);
+      if (!confirm(`${u ? u.name : uid} kullanıcısının rolü "${roleText(role)}" yapılsın mı?`)) { sel.value = old; return; }
+      sel.disabled = true;
+      try {
+        await backend.setRole(uid, role);
+        toast(`Rol güncellendi: ${roleText(role)}.`);
+        renderUsers();
+      } catch (e) {
+        toast(e.message || "Rol güncellenemedi.", true);
+        sel.disabled = false;
+        sel.value = old;
+      }
+    };
+  });
+}
+
+function openBanDialog(u) {
+  if (!u) return;
+  if (u.uid === state.user.uid) return toast("Kendi hesabını banlayamazsın.", true);
+  const warning = isAdminUid(u.uid) ? "Bu kullanıcı yönetici; yine de banlanacak. "
+    : isModUid(u.uid) ? "Bu kullanıcı moderatör; yine de banlanacak. " : "";
+  const wrap = document.createElement("div");
+  wrap.className = "modal";
+  wrap.id = "banModal";
+  wrap.innerHTML = `<div class="modal-card">
+    <button class="modal-x" id="banX" aria-label="Kapat">×</button>
+    <h2>${esc(u.name)} kullanıcısını banla</h2>
+    <div class="form">
+      <div class="field"><label for="banReason">Sebep *</label>
+        <textarea id="banReason" maxlength="200" style="min-height:5rem" placeholder="Kural ihlali, spam, hakaret..."></textarea></div>
+      <div class="field"><label for="banDays">Süre</label>
+        <select id="banDays">
+          <option value="1">1 gün</option>
+          <option value="7" selected>7 gün</option>
+          <option value="30">30 gün</option>
+          <option value="0">Süresiz</option>
+        </select></div>
+      <p class="kv" style="display:block;margin:0">${warning}Banlı kullanıcı yeni konu açamaz ve yanıt yazamaz; mevcut içerikleri silinmez.</p>
+      <div class="quick"><button class="btn primary" id="banGo">Banla</button><button class="btn ghost" id="banCancel">Vazgeç</button></div>
+    </div>
+  </div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.addEventListener("click", ev => { if (ev.target === wrap) close(); });
+  document.getElementById("banX").onclick = close;
+  document.getElementById("banCancel").onclick = close;
+  document.getElementById("banGo").onclick = async ev => {
+    const reason = document.getElementById("banReason").value.trim();
+    const days = Number(document.getElementById("banDays").value) || 0;
+    if (!reason) return toast("Ban sebebi yaz.", true);
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    try {
+      await backend.banUser(u.uid, { reason, days });
+      close();
+      toast("Kullanıcı banlandı.");
+      renderUsers();
+    } catch (e) {
+      toast(e.message || "Banlanamadı.", true);
+      btn.disabled = false;
+    }
+  };
+  setTimeout(() => document.getElementById("banReason")?.focus(), 60);
 }
 
 /* ==================== kategoriler ==================== */
@@ -509,37 +714,81 @@ async function runImport() {
 
 /* ==================== kurulum ==================== */
 async function renderSetup() {
-  const cfg = await DA.loadConfig();
+  const cfg = (await DA.loadConfig()) || {};
   const configured = DA.configured(cfg);
+  const pid = cfg.projectId || "";
+  const base = pid ? `https://console.firebase.google.com/project/${encodeURIComponent(pid)}` : "";
+  const alert = backend.initError
+    ? `<div class="demo-banner err-banner"><span>⚠️</span><div><b>Firebase başlatılamadı:</b> ${esc(backend.initError)}</div></div>`
+    : "";
   content().innerHTML = `
     <div class="page-head"><div><h1>Kurulum</h1><div class="sub">Firebase bağlantısı ve yönetici yetkisi</div></div></div>
+    ${alert}
     <div class="admin-card">
       <h2>Durum</h2>
       <div class="kv">Veri kaynağı: <b>${state.mode === "demo" ? "Demo (yalnızca bu tarayıcı)" : "Firebase"}</b></div>
       <div class="kv" style="margin-top:.5rem">firebase-config.json: <b>${configured ? "dolu görünüyor" : "boş / eksik"}</b></div>
       <div class="kv" style="margin-top:.5rem">Yönetici UID: <span class="uid">${esc(state.user.uid)}</span>
         <button class="btn sm" data-copy-uid="${esc(state.user.uid)}">Kopyala</button></div>
+      <div style="margin-top:.8rem"><button class="btn sm" id="diagBtn">Bağlantıyı test et</button></div>
+      <pre class="code" id="diagOut" hidden style="margin-top:.6rem"></pre>
     </div>
     <div class="admin-card">
-      <h2>Firebase kurulumu</h2>
+      <h2>Menüler değişti: “Build” artık yok</h2>
+      <p class="kv" style="display:block;margin:0 0 .6rem">Yeni Firebase konsolunda aradığın bölümler:</p>
+      <ul class="steps">
+        <li>Veritabanı: <b>Databases &amp; Storage → Firestore</b> (sihirbazda “Standard edition” seçilir)</li>
+        <li>Giriş yöntemi: <b>Authentication</b> (sol menüde “Security” başlığı altında olabilir)</li>
+        <li>Web config: sağ üst <b>⚙ → Project settings → General → Your apps</b></li>
+      </ul>
+      ${base ? `<p style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.7rem 0 0">
+        <a class="btn sm ghost" href="${base}/firestore/data" target="_blank" rel="noopener">Firestore’u aç</a>
+        <a class="btn sm ghost" href="${base}/firestore/rules" target="_blank" rel="noopener">Kurallar</a>
+        <a class="btn sm ghost" href="${base}/authentication/providers" target="_blank" rel="noopener">Authentication</a>
+        <a class="btn sm ghost" href="${base}/settings/general" target="_blank" rel="noopener">Proje ayarları</a>
+      </p>` : `<p class="kv" style="display:block;margin:.7rem 0 0">firebase-config.json içine projectId yazınca buraya doğrudan konsol bağlantıları gelir.</p>`}
+    </div>
+    <div class="admin-card">
+      <h2>Adımlar</h2>
       <ol class="steps">
-        <li>console.firebase.google.com → yeni proje.</li>
-        <li>Authentication → Sign-in method → <b>Email/Password</b> ve <b>Anonymous</b> etkinleştir.</li>
-        <li>Firestore Database → oluştur (production mode) → Rules sekmesine depodaki <b>firebase-rules.txt</b> içeriğini yapıştır.</li>
-        <li>Project settings → Web uygulaması ekle → config değerlerini <b>firebase-config.json</b> dosyasına yaz.</li>
-        <li>Bu hesabın UID'sini Firestore → <b>admins</b> koleksiyonuna belge kimliği olarak ekle.</li>
+        <li>console.firebase.google.com → <b>Add project</b>.</li>
+        <li><b>Databases &amp; Storage → Firestore → Create database</b> → Standard edition → bölge → <b>Production mode</b> → Create.</li>
+        <li>Aynı sayfada <b>Rules</b> sekmesi → <code>firebase-rules.txt</code> içeriğini yapıştır → <b>Publish</b>. Profil, ban ve roller için <code>users</code>, <code>bans</code>, <code>admins</code>, <code>mods</code> kuralları gerekir; güncellemeden sonra tekrar yayınla.</li>
+        <li><b>Authentication → Get started → Sign-in method</b> → <b>Email/Password</b> ve <b>Anonymous</b>’u etkinleştir.</li>
+        <li><b>Authentication → Settings → Authorized domains</b> → GitHub Pages alan adını ekle (örn. <code>KULLANICI.github.io</code>); <code>localhost</code> zaten yetkili.</li>
+        <li><b>⚙ → Project settings → General → Your apps → Web (&lt;/&gt;)</b> → config değerlerini <code>firebase-config.json</code>’a yaz, siteyi yenile.</li>
+        <li>Bu hesabın UID’sini <b>Firestore → admins</b> koleksiyonuna belge kimliği (Document ID) olarak ekle. Panel açıldıktan sonra diğer roller <b>Üyeler</b> bölümündeki rol menüsünden verilir.</li>
         <li>Genel bakış → “Varsayılan içeriği oluştur”.</li>
       </ol>
     </div>
     <div class="admin-card">
-      <h2>Notlar</h2>
+      <h2>Sık hatalar</h2>
       <ul class="steps">
-        <li>Yazılar Markdown destekler; görseller bağlantı ile eklenir (dosya yükleme yok).</li>
-        <li>Firebase web config anahtarı herkese açık olabilir; güvenlik Firestore kurallarıyla sağlanır.</li>
-        <li>Yönetici olmayan hesaplar yalnızca konu/yanıt yazabilir, silemez.</li>
+        <li><b>Hâlâ Demo modu:</b> config’de apiKey + projectId + appId üçü de dolu mu? Dosyayı GitHub’a da yükledin mi?</li>
+        <li><b>unauthorized-domain:</b> 5. adımdaki Authorized domains listesi.</li>
+        <li><b>Missing or insufficient permissions:</b> kurallar yayınlanmadı; 3. adımı uygula.</li>
+        <li><b>auth/operation-not-allowed:</b> Email/Password veya Anonymous kapalı; 4. adımı uygula.</li>
       </ul>
+      <p class="kv" style="display:block;margin:.6rem 0 0">Ayrıntılı anlatım: depodaki <b>README.md</b> → Firebase kurulumu.</p>
     </div>`;
   content().querySelectorAll("[data-copy-uid]").forEach(b => b.onclick = () => copyText(b.dataset.copyUid));
+  document.getElementById("diagBtn").onclick = async () => {
+    const out = document.getElementById("diagOut");
+    out.hidden = false;
+    out.textContent = "Test ediliyor…";
+    if (backend.mode !== "firebase") {
+      out.textContent = backend.initError
+        ? "Firebase başlatılamadı: " + backend.initError
+        : "Demo modundasın; gerçek Firebase bağlantısı yok. firebase-config.json’u doldurup siteyi yenile.";
+      return;
+    }
+    try {
+      await backend.getConfig();
+      out.textContent = "Başarılı: Firestore okunabiliyor (config/site).";
+    } catch (e) {
+      out.textContent = "Hata: " + DA.helpers.authErrMsg(e) + (e && e.code ? " [" + e.code + "]" : "");
+    }
+  };
 }
 
 /* ==================== olaylar ==================== */

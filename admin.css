@@ -45,7 +45,10 @@
 .arow .main{min-width:0;flex:1}
 .arow .main b{display:block;font-size:.93rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .arow .main small{color:var(--muted);font-size:.78rem}
-.arow .acts{display:flex;gap:.35rem;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.arow .acts{display:flex;gap:.35rem;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.role-select{font:inherit;font-size:.8rem;font-weight:700;color:var(--ink);background:var(--bg2);border:1px solid var(--line);border-radius:.45rem;padding:.32rem .5rem;cursor:pointer}
+.role-select:hover{border-color:var(--line2)}
+.role-select:disabled{opacity:.6;cursor:default}
 .mini-empty{padding:1.2rem;text-align:center;color:var(--muted2);font-size:.86rem}
 
 /* üyeler */

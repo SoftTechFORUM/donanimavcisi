@@ -11,9 +11,10 @@ Kurulum yapılmadan site **demo modunda** çalışır: tüm veriler o tarayıcı
 - Konu açma, yanıtlama, alıntılama, arama
 - **Üye profilleri:** avatar (bağlantı), biyografi, konum, web sitesi, imza; herkese açık profil sayfası ve üye dizini
 - **Ban sistemi:** yönetici sebep ve süre (1/7/30 gün veya süresiz) ile banlar; banlı üye konu açamaz, yanıt yazamaz; süre dolunca ban kendiliğinden etkisizleşir
+- **Roller:** Üye / Moderatör / Yönetici; roller yalnızca yönetim panelindeki **Üyeler** bölümünden verilir
 - Markdown içerik; DOMPurify ile XSS koruması
-- Yönetim paneli: moderasyon, **üyeler (ban / yetki)**, bölüm yönetimi, **sayfalar (Teknoloji)**, site ayarları, eski yazıları içe aktarma
-- Yönetici yetkisi: Firestore'daki `admins/{uid}` belgesi; ilk yönetici konsoldan, sonrakiler panelden eklenebilir
+- Yönetim paneli: moderasyon, **üyeler (rol / ban)**, bölüm yönetimi, **sayfalar (Teknoloji)**, site ayarları, eski yazıları içe aktarma
+- Yönetici yetkisi: Firestore'daki `admins/{uid}` belgesi; ilk yönetici konsoldan atanır, diğer roller panelden verilir
 
 ## Yayına alma (GitHub Pages)
 
@@ -34,7 +35,7 @@ Demo modu yalnızca tek tarayıcıda çalışır. Herkesin paylaşım yapabilmes
    - Bölge seç (örn. `europe-west1`).
    - **Production mode** → **Create**.
    - Aynı sayfadaki **Rules** sekmesine `firebase-rules.txt` içeriğini yapıştır → **Publish**.
-   - **Güncelleme notu:** Profil ve ban özellikleri `users`, `bans` ve genişletilmiş `admins` kurallarını gerektirir. Depodan yeni `firebase-rules.txt` çektikten sonra kuralları **tekrar Publish et**; aksi hâlde profil kaydetme ve banlama "permission-denied" verir.
+   - **Güncelleme notu:** Profil, ban ve roller `users`, `bans`, `admins` ve `mods` kurallarını gerektirir. Depodan yeni `firebase-rules.txt` çektikten sonra kuralları **tekrar Publish et**; aksi hâlde profil kaydetme, banlama ve rol verme "permission-denied" verir.
 3. **Authentication → Get started**:
    - **Sign-in method** sekmesi → **Email/Password** → Enable.
    - **Anonymous** → Enable (misafir yazarlar için).
@@ -78,7 +79,7 @@ Demo modu yalnızca tek tarayıcıda çalışır. Herkesin paylaşım yapabilmes
 
 - **Genel bakış:** konu/mesaj/üye/ban/bölüm/sayfa sayıları, UID, "Varsayılan içeriği oluştur" (bölümler + hoş geldin konusu + Teknoloji sayfası).
 - **Moderasyon:** konuları listele, konuya git, konuyu ve yanıtlarını sil.
-- **Üyeler:** üye arama, profile gitme, **sebep + süre ile banlama**, ban kaldırma, yönetici yetkisi verme/alma (ilk yönetici hariç; demo modda rol yönetimi kapalıdır).
+- **Üyeler:** üye arama, profile gitme, **rol menüsü (Üye / Moderatör / Yönetici)**, **sebep + süre ile banlama**, ban kaldırma. Kendi rolünü değiştiremezsin; misafir hesaplara rol verilemez.
 - **Kategoriler:** bölüm ekle, ad/açıklama/sıra düzenle, sil (konusu olan bölüm silinmez).
 - **Sayfalar:** **Teknoloji** sayfasını ve diğer statik sayfaları Markdown ile düzenle, önizle, yeni sayfa ekle.
 - **Site ayarları:** site adı ve açıklaması.
@@ -96,8 +97,16 @@ Demo modu yalnızca tek tarayıcıda çalışır. Herkesin paylaşım yapabilmes
 | `bans` | Ban kaydı: `reason`, `until` (boş = süresiz), `byUid`, `byName` |
 | `config/site` | Site adı ve açıklaması |
 | `admins` | Yönetici UID'leri |
+| `mods` | Moderatör UID'leri (panelden atanır) |
 
 Profiller herkese açıktır; kişi yalnızca kendi profilini düzenler. Ban kayıtlarını yalnızca yönetici okur/yazar; ban kontrolü güvenlik kurallarında yapılır, bu yüzden tarayıcı tarafı atlatılsa bile banlı kullanıcı yazamaz.
+
+### Roller
+
+- **Yönetici:** panel erişimi, rol verme, banlama, bölüm/sayfa/ayar yönetimi ve içerik silme.
+- **Moderatör:** yalnızca forumda konu/yanıt silme; panele, rol vermeye ve banlamaya erişemez.
+- **Üye:** konu açar ve yanıt yazar.
+- Roller panelde **Üyeler → rol menüsü** ile verilir. İlk yönetici `admins/{uid}` belgesiyle konsoldan atanır; sonraki tüm roller panelden dağıtılır.
 
 ## Yerelde deneme
 
@@ -129,7 +138,7 @@ posts/              eski yazılar (içe aktarma kaynağı)
 ## Güvenlik notları
 
 - Tüm kullanıcı içeriği (imza dahil) `marked` + `DOMPurify` ile temizlenir.
-- Firestore kuralları: herkes okur; konu/yanıt yalnızca giriş yapmış ve **banlı olmayan** kullanıcı tarafından, kendi adına yazılır; silme, ban ve yönetim işlemleri yalnızca yöneticiye açıktır.
+- Firestore kuralları: herkes okur; konu/yanıt yalnızca giriş yapmış ve **banlı olmayan** kullanıcı tarafından, kendi adına yazılır; içerik silme yönetici ve moderatöre, ban/rol/yönetim işlemleri yalnızca yöneticiye açıktır.
 - Ban, sunucu tarafında `bans/{uid}` belgesiyle uygulanır; süreli banların bitişi kurallarda `request.time` ile karşılaştırılır, süre dolunca yazma kendiliğinden açılır.
 - Profil avatarı ve yazı görselleri bağlantı (URL) iledir; dosya yükleme yoktur (Firebase Storage ücretli plan gerektirir).
-- Panele hiçbir gizli anahtar gömülmez; yönetici yetkisi yalnızca `admins` koleksiyonundan gelir.
+- Panele hiçbir gizli anahtar gömülmez; yönetici yetkisi `admins`, moderatör yetkisi `mods` koleksiyonundan gelir. Kullanıcılar kendi rollerini değiştiremez.

@@ -196,11 +196,13 @@ main{padding-top:1.3rem;padding-bottom:3.5rem;min-height:60vh}
 a.userchip:hover{border-color:var(--line2)}
 .badge{display:inline-block;font-size:.64rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;padding:.1rem .45rem;border-radius:.32rem;background:var(--panel3);border:1px solid var(--line2);color:var(--muted);vertical-align:middle}
 .badge.admin{background:var(--accent-soft);border-color:#a855f766;color:var(--link)}
+.badge.mod{background:#0ea5e91a;border-color:#0ea5e966;color:#7dd3fc}
 .badge.guest{background:#ffffff0d;color:var(--muted)}
 .badge.banned{background:var(--danger-soft);border-color:#f43f5e66;color:#ffb3c0}
 .author-link{color:inherit}
 .author-link:hover{color:var(--link);text-decoration:underline}
 .msg-side .role.admin{background:#8fd40014;border-color:#8fd40066;color:#bef264}
+.msg-side .role.mod{background:#0ea5e914;border-color:#0ea5e966;color:#7dd3fc}
 .msg-side .msg-date{display:block;color:var(--muted2);font-size:.72rem}
 .sig{margin-top:1rem;padding-top:.7rem;border-top:1px dashed var(--line2);font-size:.82rem;color:var(--muted)}
 .sig .prose{line-height:1.6}

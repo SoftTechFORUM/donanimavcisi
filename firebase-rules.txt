@@ -8,6 +8,10 @@ service cloud.firestore {
     function isAdmin() {
       return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
+    // Moderatörler içerik silebilir; yönetici de moderasyon yetkisine sahiptir
+    function isMod() {
+      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/mods/$(request.auth.uid)));
+    }
     // Süresi henüz dolmamış bir ban kaydı varsa yazma engellenir
     function banned() {
       let ban = /databases/$(database)/documents/bans/$(request.auth.uid);
@@ -62,6 +66,12 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Moderatör listesi: herkes okur (rozetler için), yalnızca yönetici düzenler.
+    match /mods/{uid} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     match /topics/{id} {
       allow read: if true;
       allow create: if signedIn()
@@ -78,7 +88,7 @@ service cloud.firestore {
       allow update: if isAdmin()
         || (signedIn()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['replyCount', 'lastReplyAt']));
-      allow delete: if isAdmin();
+      allow delete: if isMod() && !banned();
 
       match /replies/{replyId} {
         allow read: if true;
@@ -88,7 +98,7 @@ service cloud.firestore {
           && request.resource.data.body is string
           && request.resource.data.body.size() >= 1
           && request.resource.data.body.size() <= 10000;
-        allow delete: if isAdmin();
+        allow delete: if isMod() && !banned();
       }
     }
   }

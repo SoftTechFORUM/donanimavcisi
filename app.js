@@ -17,6 +17,7 @@ const state = {
   ban: null,
   isAdmin: false,
   admins: [],
+  mods: [],
   mode: "demo",
   initError: "",
   configIncomplete: false,
@@ -48,6 +49,14 @@ const isBanned = () => banActive(state.ban);
 const myProfile = () => state.profile || (state.user ? { name: state.user.name, avatar: "" } : null);
 const profileOf = uid => state.profiles[uid] || null;
 const isAdminUid = uid => !!(uid && state.admins.includes(uid));
+const isModUid = uid => !!(uid && state.mods.includes(uid));
+const canModerate = () => !isBanned() && (state.isAdmin || !!(state.user && isModUid(state.user.uid)));
+const myRoleLabel = () => {
+  if (!state.user) return "";
+  if (state.isAdmin) return "Yönetici";
+  if (isModUid(state.user.uid)) return "Moderatör";
+  return state.user.guest ? "Misafir" : "Üye";
+};
 
 const avatar = (name, url) => {
   const src = imgSrc(url);
@@ -55,6 +64,7 @@ const avatar = (name, url) => {
 };
 const roleInfo = (uid, guest) => {
   if (isAdminUid(uid)) return { label: "Yönetici", cls: " admin" };
+  if (isModUid(uid)) return { label: "Moderatör", cls: " mod" };
   if (guest) return { label: "Misafir", cls: " guest" };
   return { label: "Üye", cls: "" };
 };
@@ -138,7 +148,7 @@ function renderAuthBox() {
     return;
   }
   const p = myProfile();
-  const role = isBanned() ? "Banlı" : state.isAdmin ? "Yönetici" : state.user.guest ? "Misafir" : "Üye";
+  const role = isBanned() ? "Banlı" : myRoleLabel();
   authbox.innerHTML = `<a class="userchip" href="#/uye/${encodeURIComponent(state.user.uid)}" title="Profilim">${avatar(p.name, p.avatar)}<span><b>${esc(p.name)}</b><small>${role}</small></span></a>` +
     `<button class="btn ghost sm" data-act="logout">Çıkış</button>`;
 }
@@ -159,7 +169,12 @@ async function boot() {
 
   backend.watchConfig(c => { Object.assign(SITE, c || {}); applySite(); });
   backend.watchCategories(list => { state.cats = list || []; refresh("cats"); });
-  backend.watchTopics(list => { state.topics = list || []; refresh("topics"); });
+  backend.watchTopics(list => {
+    state.topics = list || [];
+    ensureProfiles(state.topics.slice(0, 20).map(t => t.authorUid))
+      .then(changed => { if (changed) refresh("profiles"); });
+    refresh("topics");
+  });
   backend.listUsers()
     .then(list => {
       state.memberCount = (list || []).length;
@@ -172,6 +187,7 @@ async function boot() {
     state.profile = null;
     state.ban = null;
     state.isAdmin = false;
+    state.mods = [];
     state.profiles = {};
     renderAuthBox();
     if (u) {
@@ -183,7 +199,11 @@ async function boot() {
       } catch { state.ban = null; }
       try { state.isAdmin = await backend.isAdmin(); } catch {}
     }
-    try { state.admins = (await backend.listAdmins()) || []; } catch { state.admins = []; }
+    try {
+      const [admins, mods] = await Promise.all([backend.listAdmins(), backend.listMods()]);
+      state.admins = admins || [];
+      state.mods = mods || [];
+    } catch { state.admins = []; state.mods = []; }
     renderAuthBox();
     renderBanners();
     renderFoot();
@@ -234,9 +254,14 @@ function route(scroll) {
 function refresh(kind) {
   if (!ready) return;
   const v = currentView.name;
-  if (v === "topic" && (kind === "topics" || kind === "cats")) return;
-  if (v === "new" && kind === "topics") return;
+  if (v === "topic" && (kind === "topics" || kind === "cats" || kind === "profiles")) return;
+  if (v === "new" && (kind === "topics" || kind === "profiles")) return;
   if (v === "members" && kind === "members") return;
+  if (v === "settings") {
+    if (!state.user) { renderCurrent(); return; }
+    if (kind === "auth" && !document.getElementById("profileForm")) { renderCurrent(); return; }
+    return;
+  }
   renderCurrent();
 }
 
@@ -377,7 +402,7 @@ async function renderTopic(id, reuse = false) {
   <div class="page-head">
     <div><h1 style="font-size:1.35rem">${esc(t.title)}</h1>
       <div class="sub">${authorLink(t.authorUid, (profileOf(t.authorUid) || {}).name || t.authorName)} · ${timeAgo(t.createdAt)} · <span id="replyCount">${nfmt(t.replyCount)}</span> yanıt</div></div>
-    ${state.isAdmin ? `<button class="btn danger sm" data-act="del-topic" data-id="${esc(t.id)}">Konuyu sil</button>` : ""}
+    ${canModerate() ? `<button class="btn danger sm" data-act="del-topic" data-id="${esc(t.id)}">Konuyu sil</button>` : ""}
   </div>
   <article class="msg">
     ${msgSide(t.authorUid, t.authorName, t.guest, t.createdAt)}
@@ -402,7 +427,7 @@ function repliesHtml() {
         <span>${fullDate(r.createdAt)}</span>
         <span>
           ${state.user && !isBanned() ? `<button class="msg-del" data-act="quote" data-id="${esc(r.id)}">Alıntıla</button>` : ""}
-          ${state.isAdmin ? `<button class="msg-del" data-act="del-reply" data-id="${esc(r.id)}">Sil</button>` : ""}
+          ${canModerate() ? `<button class="msg-del" data-act="del-reply" data-id="${esc(r.id)}">Sil</button>` : ""}
           <span class="floor" style="margin-left:.6rem">#${i + 2}</span>
         </span>
       </div>
@@ -596,6 +621,8 @@ async function renderProfile(id) {
     return;
   }
   state.profiles[id] = p;
+  await ensureProfiles([id, ...topics.map(t => t.authorUid)]);
+  if (currentView.name !== "profile" || currentView.uid !== id) return;
   const role = roleInfo(id, p.guest);
   const selfBan = state.user && state.user.uid === id && isBanned();
   const website = httpUrl(p.website);
@@ -663,7 +690,7 @@ function renderSettings() {
     <div class="page-card account-card">
       <h2>Hesap</h2>
       <div class="account-row"><span>Ad</span><b>${esc(p.name)}</b></div>
-      <div class="account-row"><span>Tür</span><b>${state.isAdmin ? "Yönetici" : state.user.guest ? "Misafir" : "Üye"}</b></div>
+      <div class="account-row"><span>Tür</span><b>${myRoleLabel()}</b></div>
       ${state.user.email ? `<div class="account-row"><span>E-posta</span><b>${esc(state.user.email)}</b></div>` : ""}
       <div class="account-row"><span>UID</span><code class="uid">${esc(state.user.uid)}</code></div>
       <div style="margin-top:.7rem"><button class="btn sm" id="copyUid">UID'yi kopyala</button></div>
@@ -856,14 +883,14 @@ document.addEventListener("click", async ev => {
     else if (act === "reload") { ev.preventDefault(); location.reload(); }
     else if (act === "del-topic") {
       ev.preventDefault();
-      if (!state.isAdmin) return;
+      if (!canModerate()) return;
       if (!confirm("Konu ve tüm yanıtları silinsin mi? Bu işlem geri alınamaz.")) return;
       await backend.deleteTopic(el.dataset.id);
       toast("Konu silindi.");
       location.hash = "#/";
     } else if (act === "del-reply") {
       ev.preventDefault();
-      if (!state.isAdmin || currentView.name !== "topic") return;
+      if (!canModerate() || currentView.name !== "topic") return;
       if (!confirm("Yanıt silinsin mi?")) return;
       await backend.deleteReply(currentView.id, el.dataset.id);
       toast("Yanıt silindi.");
