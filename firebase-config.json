@@ -1,8 +1,8 @@
-{
-  "apiKey": "",
-  "authDomain": "",
-  "projectId": "",
-  "storageBucket": "",
-  "messagingSenderId": "",
-  "appId": ""
-}
+const firebaseConfig = {
+  apiKey: "AIzaSyBZqF3k0deHunqpSegt32U_RRrfJFfP3_o",
+  authDomain: "donanim-avcisi.firebaseapp.com",
+  projectId: "donanim-avcisi",
+  storageBucket: "donanim-avcisi.firebasestorage.app",
+  messagingSenderId: "326209500726",
+  appId: "1:326209500726:web:26be5db1436467d5658a97"
+};
