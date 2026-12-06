@@ -111,6 +111,7 @@
       { label: "Haberler", href: "index.html" },
       { label: "Forum", href: "#/" },
       { label: "Üyeler", href: "#/uyeler" },
+      { label: "Rütbeler", href: "#/rutbeler" },
       { label: "Teknoloji", href: "#/sayfa/teknoloji" },
       { label: "Kurallar", href: "#/kurallar" },
       { label: "İndir", href: "indir.html" }
@@ -127,6 +128,7 @@
     footerLinks: [
       { label: "Haberler", href: "index.html" },
       { label: "Üyeler", href: "#/uyeler" },
+      { label: "Rütbeler", href: "#/rutbeler" },
       { label: "Kurallar", href: "#/kurallar" },
       { label: "İndir", href: "indir.html" }
     ],
@@ -371,6 +373,22 @@
         return cur;
       },
       async listUsers() { return Object.values(getUsers()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); },
+      async recountActivity() {
+        const cu = currentUser();
+        if (!cu || roleOf(cu.uid) !== "admin") throw new Error("Yönetici yetkisi gerekli.");
+        const users = getUsers();
+        Object.values(users).forEach(u => { u.topicCount = 0; u.replyCount = 0; });
+        const topics = raw("topics", []);
+        topics.forEach(t => {
+          if (t.authorUid && users[t.authorUid]) users[t.authorUid].topicCount++;
+          const replies = raw("replies." + t.id, []);
+          t.replyCount = replies.length;
+          replies.forEach(r => { if (r.authorUid && users[r.authorUid]) users[r.authorUid].replyCount++; });
+        });
+        put("users", users);
+        put("topics", topics);
+        return { users: Object.keys(users).length, topics: topics.length };
+      },
       async getUserTopics(id) { return getTopics().filter(t => t.authorUid === id).slice(0, 40); },
       async getBan(id) { return activeBanOf(id); },
       async listBans() { return Object.entries(raw("bans", {})).map(([id, b]) => ({ id, uid: id, ...b })); },
@@ -648,6 +666,40 @@
           dataError = "";
           return snap.docs.map(mapUser).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Üyeler okunamadı:", dataError); return []; }
+      },
+      async recountActivity() {
+        await authReady;
+        if (!auth.currentUser) throw new Error("Giriş yapmalısın.");
+        const adminDoc = await F.getDoc(F.doc(db, "admins", auth.currentUser.uid));
+        if (!adminDoc.exists()) throw new Error("Yönetici yetkisi gerekli.");
+        const usersSnap = await F.getDocs(F.query(F.collection(db, "users"), F.limit(500)));
+        const counts = new Map();
+        usersSnap.docs.forEach(d => counts.set(d.id, { topicCount: 0, replyCount: 0 }));
+        const topicsSnap = await F.getDocs(F.collection(db, "topics"));
+        const topicPatch = [];
+        for (const doc of topicsSnap.docs) {
+          const t = doc.data();
+          if (t.authorUid && counts.has(t.authorUid)) counts.get(t.authorUid).topicCount++;
+          const rs = await F.getDocs(F.collection(db, "topics", doc.id, "replies"));
+          rs.docs.forEach(r => {
+            const a = r.data().authorUid;
+            if (a && counts.has(a)) counts.get(a).replyCount++;
+          });
+          if ((Number(t.replyCount) || 0) !== rs.size) topicPatch.push([doc.ref, rs.size]);
+        }
+        let batch = F.writeBatch(db), ops = 0, updated = 0;
+        const flush = async () => { if (ops) { await batch.commit(); batch = F.writeBatch(db); ops = 0; } };
+        for (const [ref, n] of topicPatch) { batch.update(ref, { replyCount: n }); ops++; if (ops >= 400) await flush(); }
+        for (const d of usersSnap.docs) {
+          const c = counts.get(d.id) || { topicCount: 0, replyCount: 0 };
+          const old = d.data();
+          if ((Number(old.topicCount) || 0) === c.topicCount && (Number(old.replyCount) || 0) === c.replyCount) continue;
+          batch.update(d.ref, { topicCount: c.topicCount, replyCount: c.replyCount, updatedAt: F.serverTimestamp() });
+          ops++; updated++;
+          if (ops >= 400) await flush();
+        }
+        await flush();
+        return { users: counts.size, topics: topicsSnap.size, updated };
       },
       getDataError: () => dataError,
       async diagnose() {

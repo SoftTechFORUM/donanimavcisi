@@ -459,6 +459,7 @@ async function renderUsers() {
     <div class="page-head">
       <div><h1>Üyeler</h1><div class="sub">${nfmt(state.users.length)} üye · ${nfmt(state.admins.length)} yönetici · ${nfmt(state.mods.length)} moderatör · ${nfmt(activeBans.length)} aktif ban</div></div>
       <div class="users-tools">
+        <button type="button" class="btn ghost sm" id="recountBtn">Sayaçları yenile</button>
         <select id="userFilter">
           <option value="">Tüm üyeler</option>
           <option value="admin">Yöneticiler</option>
@@ -493,6 +494,22 @@ async function renderUsers() {
   };
   search.addEventListener("input", applyUserFilter);
   filterSel.addEventListener("change", applyUserFilter);
+
+  const recountBtn = document.getElementById("recountBtn");
+  if (recountBtn) recountBtn.onclick = async () => {
+    if (!confirm("Rütbe puanları için konu ve yanıt sayaçları yeniden hesaplanacak. Devam edilsin mi?")) return;
+    recountBtn.disabled = true;
+    recountBtn.textContent = "Hesaplanıyor…";
+    try {
+      const r = await backend.recountActivity();
+      toast(`Sayaçlar yenilendi: ${nfmt(r.users)} üye, ${nfmt(r.topics)} konu${r.updated != null ? `, ${nfmt(r.updated)} profil güncellendi` : ""}.`);
+      renderUsers();
+    } catch (e) {
+      toast(e.message || "Sayaçlar yenilenemedi.", true);
+      recountBtn.disabled = false;
+      recountBtn.textContent = "Sayaçları yenile";
+    }
+  };
 
   content().querySelectorAll("[data-ban]").forEach(b => {
     b.onclick = () => openBanDialog(state.users.find(u => u.uid === b.dataset.ban));

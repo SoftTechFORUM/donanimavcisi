@@ -246,7 +246,7 @@ function renderArticle(id) {
 function route() {
   if (!ready) return;
   const hash = location.hash || "#/";
-  if (/^#\/(konu|uye|kategori|sayfa|ara|yeni|uyeler|kurallar|ayarlar)\b/.test(hash)) {
+  if (/^#\/(konu|uye|kategori|sayfa|ara|yeni|uyeler|kurallar|rutbeler|ayarlar)\b/.test(hash)) {
     location.replace("forum.html" + hash);
     return;
   }

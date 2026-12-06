@@ -195,6 +195,34 @@ const roleInfo = (uid, guest) => {
   if (guest) return { label: "Misafir", cls: " guest" };
   return { label: "Üye", cls: "" };
 };
+
+/* ==================== rütbeler ==================== */
+const RANKS = [
+  { min: 0, name: "Çaylak Avcı", short: "Çaylak", color: "#94a3b8", desc: "Foruma yeni katıldın. İlk konunu aç ve topluluğa tanış." },
+  { min: 10, name: "Donanım Meraklısı", short: "Meraklı", color: "#34d399", desc: "Parçaları tanımaya başladın; sorular sormaya devam et." },
+  { min: 30, name: "Parça Toplayıcı", short: "Toplayıcı", color: "#22d3ee", desc: "Sistem toplama ve parça seçimi sohbetlerine katılıyorsun." },
+  { min: 80, name: "Overclockçu", short: "Overclockçu", color: "#a78bfa", desc: "İnce ayarlar, sıcaklıklar ve performans senin alanın." },
+  { min: 180, name: "Sistem Uzmanı", short: "Uzman", color: "#f59e0b", desc: "Topluluk sorularına güvenilir yanıtlar veriyorsun." },
+  { min: 400, name: "Avcı Ustası", short: "Usta", color: "#fb7185", desc: "Donanım avcılığında usta seviyesine ulaştın." },
+  { min: 800, name: "Efsane Avcı", short: "Efsane", color: "#facc15", desc: "Adın toplulukta efsaneler arasında anılıyor." }
+];
+const rankScore = u => Math.max(0, (Number(u && u.topicCount) || 0) * 5 + (Number(u && u.replyCount) || 0) * 2);
+function rankOf(u) {
+  const score = rankScore(u);
+  let i = 0;
+  for (let k = 0; k < RANKS.length; k++) if (score >= RANKS[k].min) i = k;
+  const cur = RANKS[i], next = RANKS[i + 1] || null;
+  const prog = next ? Math.min(100, Math.round(((score - cur.min) / (next.min - cur.min)) * 100)) : 100;
+  return { lvl: i + 1, cur, next, score, prog, toNext: next ? Math.max(0, next.min - score) : 0 };
+}
+function rankChip(u, opts = {}) {
+  if (!u) return "";
+  const r = rankOf(u);
+  const label = opts.full ? r.cur.name : r.cur.short;
+  return `<span class="rank${opts.big ? " big" : ""}" style="--rank-color:${r.cur.color}" title="${esc(r.cur.name)} · Lv${r.lvl} · ${nfmt(r.score)} puan">Lv${r.lvl} · ${esc(label)}</span>`;
+}
+const eggUnlocked = () => { try { return localStorage.getItem("da.egg") === "1"; } catch { return false; } };
+window.__eggReveal = () => { if (typeof toast === "function") toast("Gizli avcı bulundu: DA-07-AVCI"); };
 const authorLink = (uid, name) => uid
   ? `<a class="author-link" href="#/uye/${encodeURIComponent(uid)}">${esc(name)}</a>`
   : esc(name);
@@ -206,6 +234,7 @@ const msgSide = (uid, name, guest, date, fallbackName) => {
     ${avatar(shown, p.avatar)}
     <b>${authorLink(uid, shown)}</b>
     <span class="role${role.cls}">${role.label}</span>
+    ${p.name ? `<div class="msg-rank">${rankChip(p)}</div>` : ""}
     <small class="msg-date">${fullDate(date)}</small>
   </aside>`;
 };
@@ -254,6 +283,7 @@ function navItems() {
     .map(x => ({ label: String((x && x.label) || "").trim(), href: siteHref(x && x.href) }))
     .filter(x => x.label && x.href);
   if (!list.length) return DA.defaults.site.navLinks;
+  if (!list.some(x => x.href === "#/rutbeler")) list.push({ label: "Rütbeler", href: "#/rutbeler" });
   if (!list.some(x => /indir\.html/i.test(x.href))) list.push({ label: "İndir", href: "indir.html" });
   return list;
 }
@@ -344,7 +374,8 @@ function renderAuthBox() {
   }
   const p = myProfile();
   const role = isBanned() ? "Banlı" : myRoleLabel();
-  authbox.innerHTML = `<a class="userchip" href="#/uye/${encodeURIComponent(state.user.uid)}" title="Profilim">${avatar(p.name, p.avatar)}<span><b>${esc(p.name)}</b><small>${role}</small></span></a>` +
+  const r = rankOf(p);
+  authbox.innerHTML = `<a class="userchip" href="#/uye/${encodeURIComponent(state.user.uid)}" title="Profilim · ${esc(r.cur.name)}">${avatar(p.name, p.avatar)}<span><b>${esc(p.name)}</b><small>${role} · Lv${r.lvl}</small></span></a>` +
     `<button class="btn ghost sm" data-act="logout">Çıkış</button>`;
 }
 
@@ -442,6 +473,10 @@ function route(scroll) {
   }
   if (seg === "uye") { currentView = { name: "profile", uid: parts[1] || "" }; return renderProfile(parts[1] || ""); }
   if (seg === "ayarlar") { currentView = { name: "settings" }; return renderSettings(); }
+  if (seg === "rutbeler") {
+    currentView = { name: "ranks" };
+    return renderRanks();
+  }
   if (seg === "kurallar") {
     currentView = { name: "rules" };
     return renderRules();
@@ -478,6 +513,7 @@ function renderCurrent() {
     case "profile": return renderProfile(currentView.uid);
     case "settings": return renderSettings();
     case "rules": return renderRules();
+    case "ranks": return renderRanks();
     case "page": return renderPageView(currentView.slug);
     case "search": return renderSearch(currentView.term);
     default: return renderHome();
@@ -911,6 +947,34 @@ function renderRules() {
   renderFoot();
 }
 
+/* ==================== rütbeler ==================== */
+function renderRanks() {
+  const me = state.user ? rankOf(myProfile()) : null;
+  app.innerHTML = `${crumbs(["Rütbeler"])}
+  <div class="page-head"><div><h1>Rütbeler</h1><div class="sub">Her konu <b>5</b> puan, her yanıt <b>2</b> puan kazandırır</div></div></div>
+  ${me ? `<section class="rank-me page-card" style="--rank-color:${me.cur.color}">
+    <div class="rank-me-top"><span class="rank-me-lv">Lv${me.lvl}</span><b>${esc(me.cur.name)}</b><span class="rank-me-score">${nfmt(me.score)} puan</span></div>
+    <div class="rank-bar"><span style="width:${me.prog}%"></span></div>
+    <div class="rank-foot">${me.next ? `Sonraki rütbe <b>${esc(me.next.name)}</b> · ${nfmt(me.toNext)} puan kaldı` : `En yüksek rütbeye ulaştın.`}</div>
+  </section>` : ""}
+  <div class="rank-tiers">
+    ${RANKS.map((r, i) => `<div class="rank-tier${me && me.lvl === i + 1 ? " on" : ""}" style="--rank-color:${r.color}">
+      <span class="rank-tier-lv">Lv${i + 1}</span>
+      <div class="rank-tier-main"><b>${esc(r.name)}</b><p>${esc(r.desc)}</p></div>
+      <span class="rank-tier-min">${r.min === 0 ? "Başlangıç" : nfmt(r.min) + "+ puan"}</span>
+    </div>`).join("")}
+  </div>
+  <div class="page-card rank-note">
+    <h3>Nasıl çalışır?</h3>
+    <ul>
+      <li>Her açtığın konu <b>5</b>, her yanıtın <b>2</b> puan kazandırır.</li>
+      <li>Rütbe yalnızca bir seviye göstergesidir; yetki vermez. Yönetici ve moderatör rozetleri ayrıdır.</li>
+      <li>Silinen konu ve yanıtlar puanını düşürebilir; sayaçlar her zaman anında güncellenmeyebilir.</li>
+    </ul>
+  </div>`;
+  renderFoot();
+}
+
 /* ==================== üyeler ==================== */
 function memberCards(users) {
   if (!users.length) return emptyBox("Üye bulunamadı.");
@@ -921,11 +985,13 @@ function memberCards(users) {
       <span class="member-main">
         <b>${esc(u.name)}</b>
         <small>${role.label} · ${esc(joinDate(u.createdAt))}</small>
+        ${rankChip(u)}
         ${u.bio ? `<span class="member-bio">${esc(u.bio)}</span>` : ""}
       </span>
       <span class="member-stats">
         <span><b>${nfmt(u.topicCount)}</b><small>konu</small></span>
         <span><b>${nfmt(u.replyCount)}</b><small>mesaj</small></span>
+        <span><b>${nfmt(rankScore(u))}</b><small>puan</small></span>
       </span>
     </a>`;
   }).join("");
@@ -939,11 +1005,22 @@ async function renderMembers() {
   if (currentView.name !== "members") return;
   state.members = users || [];
   state.memberCount = state.members.length;
+  const top = [...state.members].sort((a, b) => rankScore(b) - rankScore(a) || (Number(b.replyCount) || 0) - (Number(a.replyCount) || 0)).slice(0, 5);
+  const topScore = top.length ? rankScore(top[0]) : 0;
   app.innerHTML = `${crumbs(["Üyeler"])}
   <div class="page-head">
     <div><h1>Üyeler</h1><div class="sub">${nfmt(state.members.length)} kayıtlı üye · ${nfmt(state.members.filter(u => u.guest).length)} misafir</div></div>
     <div class="search" style="flex:0 1 16rem"><input id="memberSearch" placeholder="Üye ara..." autocomplete="off"></div>
   </div>
+  <section class="rank-board">
+    <div class="block-head"><h2>Rütbe sıralaması</h2><a class="sub-count" href="#/rutbeler">Rütbe tablosu</a></div>
+    ${topScore ? `<div class="rank-list">${top.map((u, i) => `<a class="rank-row" href="#/uye/${encodeURIComponent(u.uid)}">
+      <span class="rank-no">${i + 1}</span>
+      ${avatar(u.name, u.avatar)}
+      <span class="rank-row-main"><b>${esc(u.name)}</b><small>${nfmt(rankScore(u))} puan · ${nfmt(u.topicCount)} konu · ${nfmt(u.replyCount)} mesaj</small></span>
+      ${rankChip(u)}
+    </a>`).join("")}</div>` : `<p class="empty" style="padding:.8rem 1rem">Henüz rütbe puanı yok. İlk konuyu açan sıralamaya girer.</p>`}
+  </section>
   <section class="member-grid" id="memberGrid">${memberCards(state.members)}</section>`;
   const search = document.getElementById("memberSearch");
   search.addEventListener("input", () => {
@@ -974,11 +1051,13 @@ async function renderProfile(id) {
   const selfBan = state.user && state.user.uid === id && isBanned();
   const website = httpUrl(p.website);
   const isSelf = state.user && state.user.uid === id;
+  const r = rankOf(p);
+  const secret = isSelf && eggUnlocked();
   app.innerHTML = `${crumbs([`<a href="#/uyeler">Üyeler</a>`, esc(p.name)])}
   <div class="profile-head page-card">
-    <div class="profile-avatar">${avatar(p.name, p.avatar)}</div>
+    <div class="profile-avatar rank-ring" style="--rank-color:${r.cur.color}">${avatar(p.name, p.avatar)}</div>
     <div class="profile-main">
-      <h1>${esc(p.name)} <span class="badge${role.cls}">${role.label}</span>${selfBan ? `<span class="badge banned">Banlı</span>` : ""}</h1>
+      <h1>${esc(p.name)} <span class="badge${role.cls}">${role.label}</span>${selfBan ? `<span class="badge banned">Banlı</span>` : ""}${rankChip(p, { full: true, big: true })}${secret ? `<span class="rank secret" title="Easter egg">GİZLİ AVCİ</span>` : ""}</h1>
       <div class="profile-meta">
         <span>Katılım: ${esc(joinDate(p.createdAt))}</span>
         ${p.location ? `<span>Konum: ${esc(p.location)}</span>` : ""}
@@ -988,6 +1067,13 @@ async function renderProfile(id) {
       <div class="profile-stats">
         <div><b>${nfmt(p.topicCount)}</b><span>konu</span></div>
         <div><b>${nfmt(p.replyCount)}</b><span>mesaj</span></div>
+        <div><b>${nfmt(r.score)}</b><span>puan</span></div>
+      </div>
+      <div class="rank-panel" style="--rank-color:${r.cur.color}">
+        <div class="rank-panel-top"><b>${esc(r.cur.name)}</b><span>Lv${r.lvl} · ${nfmt(r.score)} puan</span></div>
+        <p>${esc(r.cur.desc)}</p>
+        <div class="rank-bar"><span style="width:${r.prog}%"></span></div>
+        <div class="rank-foot">${r.next ? `Sonraki rütbe <b>${esc(r.next.name)}</b> · ${nfmt(r.toNext)} puan kaldı` : `En yüksek rütbedesin.`} <a href="#/rutbeler">Tüm rütbeler</a></div>
       </div>
       ${isSelf ? `<div class="profile-actions"><a class="btn primary sm" href="#/ayarlar">Profili düzenle</a></div>` : ""}
       ${selfBan ? `<p class="ban-inline">Hesabın askıya alındı${state.ban.reason ? ": " + esc(state.ban.reason) : "."} Bitiş: ${esc(state.ban.until ? fullDate(state.ban.until) : "süresiz")}.</p>` : ""}
