@@ -1,6 +1,6 @@
 "use strict";
 /* DonanımAvcısı — forum ön yüzü */
-const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, httpUrl, imgSrc } = DA.helpers;
+const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, httpUrl, imgSrc, dmThreadId } = DA.helpers;
 
 // Markdown kapalı: düz metin + satır araları + otomatik tıklanabilir bağlantılar
 const plainToHtml = src => esc(String(src || ""))
@@ -173,6 +173,7 @@ document.addEventListener("click", ev => {
 const app = document.getElementById("app");
 const qInput = document.getElementById("q");
 const authbox = document.getElementById("authbox");
+const notifbox = document.getElementById("notifbox");
 const modal = document.getElementById("modal");
 const banners = document.getElementById("banners");
 
@@ -200,7 +201,19 @@ const state = {
   authTab: "login",
   authErr: "",
   pendingNew: null,
-  draft: { title: "", body: "", catId: "", fileName: "", fileUrl: "", reply: "", replyTopic: "" }
+  draft: { title: "", body: "", catId: "", fileName: "", fileUrl: "", reply: "", replyTopic: "" },
+  dmThreads: [],
+  dmMessages: [],
+  dmPeer: "",
+  dmUsers: [],
+  myServers: [],
+  publicServers: [],
+  server: null,
+  serverChannels: [],
+  serverMembers: [],
+  serverMessages: [],
+  serverChannelId: "",
+  notifOpen: false
 };
 let ready = false;
 let currentView = { name: "home" };
@@ -209,6 +222,13 @@ let replyTopicId = null;
 let toastTimer = null;
 let cpsRun = null;
 let cpsBoardSeq = 0;
+let dmThreadsUnsub = null;
+let dmMessagesUnsub = null;
+let dmPeerUid = "";
+let serverUnsubs = [];
+let serverChannelUnsub = null;
+let dmInit = false;
+let dmLastAt = {};
 
 /* ==================== yardımcılar ==================== */
 const catName = id => (state.cats.find(c => c.id === id) || {}).name || "Bilinmeyen bölüm";
@@ -328,6 +348,14 @@ function navItems() {
     .map(x => ({ label: String((x && x.label) || "").trim(), href: siteHref(x && x.href) }))
     .filter(x => x.label && x.href);
   if (!list.length) return DA.defaults.site.navLinks;
+  const add = (label, href, after) => {
+    if (list.some(x => x.href === href)) return;
+    const i = after ? list.findIndex(x => x.href === after) : -1;
+    if (i >= 0) list.splice(i + 1, 0, { label, href });
+    else list.push({ label, href });
+  };
+  add("Mesajlar", "#/mesajlar", "#/uyeler");
+  add("Topluluklar", "#/topluluklar", "#/mesajlar");
   if (!list.some(x => x.href === "#/rutbeler")) list.push({ label: "Rütbeler", href: "#/rutbeler" });
   if (!list.some(x => x.href === "#/cps")) list.push({ label: "CPS", href: "#/cps" });
   if (!list.some(x => /indir\.html/i.test(x.href))) list.push({ label: "İndir", href: "indir.html" });
@@ -428,6 +456,149 @@ function renderAuthBox() {
     `<button class="btn ghost sm" data-act="logout">Çıkış</button>`;
 }
 
+/* ==================== canlı bildirimler / DM ==================== */
+const dmPeerOf = t => (t.members || []).find(id => id !== (state.user || {}).uid) || "";
+const dmPeerName = (t, peer) => {
+  const p = state.profiles[peer] || {};
+  return p.name || ((t.memberNames || {})[peer]) || "Üye";
+};
+const dmReadKey = tid => "da.dmRead." + ((state.user || {}).uid || "") + "." + tid;
+function dmReadAt(tid) {
+  try { return Number(localStorage.getItem(dmReadKey(tid))) || 0; } catch { return 0; }
+}
+function dmMarkRead(tid, at) {
+  if (!tid) return;
+  try { localStorage.setItem(dmReadKey(tid), String(Number(at) || Date.now())); } catch {}
+}
+function dmUnreadThreads() {
+  if (!state.user) return [];
+  return state.dmThreads.filter(t => t.lastAt && t.lastSender && t.lastSender !== state.user.uid && Number(t.lastAt) > dmReadAt(t.id));
+}
+function desktopNotificationsOn() {
+  return "Notification" in window && Notification.permission === "granted" && localStorage.getItem("da.notifyDesktop") === "1";
+}
+function emptyNotifText() {
+  return `<p class="notif-empty">Yeni bildirim yok. Sana mesaj geldiğinde burada görünecek.</p>`;
+}
+function renderNotifBox() {
+  if (!notifbox) return;
+  if (!state.user) { notifbox.innerHTML = ""; return; }
+  const unread = dmUnreadThreads().slice(0, 6);
+  const count = dmUnreadThreads().length;
+  let desktopBtn = "";
+  if ("Notification" in window) {
+    if (Notification.permission === "granted") {
+      desktopBtn = `<button type="button" class="notif-setting" data-act="notify-setting">${desktopNotificationsOn() ? "Masaüstü bildirimleri açık" : "Masaüstü bildirimlerini aç"}</button>`;
+    } else if (Notification.permission === "denied") {
+      desktopBtn = `<span class="notif-setting off">Tarayıcı bildirim izni kapalı</span>`;
+    } else {
+      desktopBtn = `<button type="button" class="notif-setting" data-act="notify-enable">Masaüstü bildirimlerini aç</button>`;
+    }
+  }
+  notifbox.innerHTML = `<div class="notif-wrap">
+    <button type="button" class="notif-btn" data-act="notif-toggle" aria-label="Bildirimler" aria-expanded="${state.notifOpen ? "true" : "false"}">
+      <span aria-hidden="true">🔔</span>${count ? `<span class="notif-badge">${count > 9 ? "9+" : count}</span>` : ""}
+    </button>
+    <div class="notif-panel" ${state.notifOpen ? "" : "hidden"}>
+      <div class="notif-head"><b>Bildirimler</b><button type="button" class="notif-x" data-act="notif-close" aria-label="Kapat">×</button></div>
+      ${unread.length ? unread.map(t => {
+        const peer = dmPeerOf(t);
+        return `<a class="notif-item" href="#/mesajlar/${encodeURIComponent(peer)}" data-act="notif-open">
+          ${avatar(dmPeerName(t, peer), (state.profiles[peer] || {}).avatar)}
+          <span class="notif-item-main"><b>${esc(dmPeerName(t, peer))}</b><small>${esc(String(t.lastMessage || "Yeni mesaj").slice(0, 90))}</small></span>
+          <span class="notif-time">${timeAgo(t.lastAt)}</span>
+        </a>`;
+      }).join("") : emptyNotifText()}
+      <div class="notif-foot"><a href="#/mesajlar" data-act="notif-open">Tüm mesajlar</a>${desktopBtn}</div>
+    </div>
+  </div>`;
+}
+function refreshDmThreadList() {
+  const box = document.getElementById("dmThreadList");
+  if (box) box.innerHTML = dmThreadListHtml();
+}
+function notifyNewDm(t) {
+  const peer = dmPeerOf(t);
+  if (!state.user || !peer) return;
+  if (currentView.name === "messages" && currentView.uid === peer) {
+    dmMarkRead(t.id, t.lastAt);
+    return;
+  }
+  const name = dmPeerName(t, peer);
+  const body = String(t.lastMessage || "Yeni bir mesajın var.").slice(0, 120);
+  toast(`💬 ${name}: ${body}`);
+  if (desktopNotificationsOn()) {
+    try {
+      const n = new Notification(`DonanımAvcısı — ${name}`, { body, icon: "images/icon-192.png", tag: "dm-" + t.id });
+      n.onclick = () => {
+        try { window.focus(); } catch {}
+        location.hash = "#/mesajlar/" + encodeURIComponent(peer);
+        n.close();
+      };
+    } catch {}
+  }
+}
+async function enableDesktopNotifications() {
+  if (!("Notification" in window)) return toast("Bu tarayıcı masaüstü bildirimlerini desteklemiyor.", true);
+  if (Notification.permission === "denied") return toast("Bildirim izni tarayıcı ayarlarından engellenmiş.", true);
+  try {
+    const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (perm === "granted") {
+      try { localStorage.setItem("da.notifyDesktop", "1"); } catch {}
+      toast("Masaüstü bildirimleri açıldı.");
+    } else {
+      toast("Bildirim izni verilmedi.", true);
+    }
+  } catch { toast("Bildirim izni alınamadı.", true); }
+  renderNotifBox();
+}
+function toggleDesktopSetting() {
+  if (!("Notification" in window) || Notification.permission !== "granted") return enableDesktopNotifications();
+  try {
+    if (desktopNotificationsOn()) {
+      localStorage.setItem("da.notifyDesktop", "0");
+      toast("Masaüstü bildirimleri kapatıldı.");
+    } else {
+      localStorage.setItem("da.notifyDesktop", "1");
+      toast("Masaüstü bildirimleri açıldı.");
+    }
+  } catch {}
+  renderNotifBox();
+}
+function stopDmWatch() {
+  if (dmThreadsUnsub) { dmThreadsUnsub(); dmThreadsUnsub = null; }
+  state.dmThreads = [];
+  dmInit = false;
+  dmLastAt = {};
+  renderNotifBox();
+}
+function startDmWatch() {
+  stopDmWatch();
+  if (!state.user || !backend || !backend.watchDmThreads) return;
+  dmThreadsUnsub = backend.watchDmThreads(list => {
+    const rows = list || [];
+    const u = state.user;
+    if (!u) return;
+    const first = !dmInit;
+    const prev = dmLastAt;
+    const next = {};
+    rows.forEach(t => {
+      const at = Number(t.lastAt) || 0;
+      next[t.id] = at;
+      if (!first && at > (Number(prev[t.id]) || 0) && t.lastSender && t.lastSender !== u.uid) notifyNewDm(t);
+    });
+    dmLastAt = next;
+    dmInit = true;
+    state.dmThreads = rows;
+    const peerUids = rows.map(dmPeerOf).filter(Boolean);
+    if (peerUids.length) ensureProfiles(peerUids).then(changed => {
+      if (changed) { renderNotifBox(); refreshDmThreadList(); }
+    });
+    renderNotifBox();
+    refreshDmThreadList();
+  }, () => syncDataError());
+}
+
 /* ==================== başlangıç ==================== */
 async function boot() {
   app.innerHTML = `<p class="skeleton">Forum yükleniyor…</p>`;
@@ -491,6 +662,9 @@ async function boot() {
     renderAuthBox();
     renderBanners();
     renderFoot();
+    if (u) startDmWatch();
+    else { stopDmWatch(); stopDmMessagesWatch(); clearServerWatch(); }
+    renderNotifBox();
     refresh("auth");
   });
 
@@ -505,6 +679,10 @@ function route(scroll) {
   const hash = location.hash.replace(/^#\/?/, "");
   const parts = hash.split("/").map(p => { try { return decodeURIComponent(p); } catch { return p; } });
   const seg = parts[0] || "";
+
+  if (!(seg === "mesajlar" && parts[1] && currentView.name === "messages" && currentView.uid === parts[1])) stopDmMessagesWatch();
+  if (!(seg === "sunucu" && parts[1] && currentView.name === "server" && currentView.sid === parts[1])) clearServerWatch();
+  if (state.notifOpen) { state.notifOpen = false; renderNotifBox(); }
 
   if (seg !== "konu" && replyUnsub) {
     replyUnsub();
@@ -529,6 +707,9 @@ function route(scroll) {
     return renderMembers();
   }
   if (seg === "uye") { currentView = { name: "profile", uid: parts[1] || "" }; return renderProfile(parts[1] || ""); }
+  if (seg === "mesajlar") { currentView = { name: "messages", uid: parts[1] || "" }; return renderMessages(parts[1] || ""); }
+  if (seg === "topluluklar") { currentView = { name: "servers" }; return renderServers(); }
+  if (seg === "sunucu") { currentView = { name: "server", sid: parts[1] || "", cid: parts[2] || "" }; return renderServer(parts[1] || "", parts[2] || ""); }
   if (seg === "ayarlar") { currentView = { name: "settings" }; return renderSettings(); }
   if (seg === "rutbeler") {
     currentView = { name: "ranks" };
@@ -558,6 +739,14 @@ function refresh(kind) {
   if (v === "new" && (kind === "topics" || kind === "profiles")) return;
   if (v === "members" && kind === "members") return;
   if (v === "cps") return;
+  if (v === "messages") {
+    if (kind === "auth") renderCurrent();
+    return;
+  }
+  if (v === "server") {
+    if (kind === "auth") renderCurrent();
+    return;
+  }
   if (v === "settings") {
     if (!state.user) { renderCurrent(); return; }
     const form = document.getElementById("profileForm");
@@ -574,6 +763,9 @@ function renderCurrent() {
     case "new": return renderNew(currentView.catId);
     case "members": return renderMembers();
     case "profile": return renderProfile(currentView.uid);
+    case "messages": return renderMessages(currentView.uid);
+    case "servers": return renderServers();
+    case "server": return renderServer(currentView.sid, currentView.cid);
     case "settings": return renderSettings();
     case "rules": return renderRules();
     case "ranks": return renderRanks();
@@ -1406,7 +1598,7 @@ async function renderProfile(id) {
         <div class="rank-foot">${r.next ? `Sonraki rütbe <b>${esc(r.next.name)}</b> · ${nfmt(r.toNext)} puan kaldı` : `En yüksek rütbedesin.`} <a href="#/rutbeler">Tüm rütbeler</a></div>
       </div>
       <div class="profile-actions">
-        ${isSelf ? `<a class="btn primary sm" href="#/ayarlar">Profili düzenle</a>` : ""}
+        ${isSelf ? `<a class="btn primary sm" href="#/ayarlar">Profili düzenle</a>` : (state.user ? `<a class="btn primary sm" href="#/mesajlar/${encodeURIComponent(id)}">Mesaj gönder</a>` : "")}
         <button type="button" class="btn ghost sm" id="shareProfile">Profili paylaş</button>
       </div>
       ${selfBan ? `<p class="ban-inline">Hesabın askıya alındı${state.ban.reason ? ": " + esc(state.ban.reason) : "."} Bitiş: ${esc(state.ban.until ? fullDate(state.ban.until) : "süresiz")}.</p>` : ""}
@@ -1433,6 +1625,529 @@ async function renderProfile(id) {
     try { await navigator.clipboard.writeText(link); toast("Profil bağlantısı kopyalandı."); }
     catch { toast("Bağlantı kopyalanamadı; adres çubuğundan paylaşabilirsin.", true); }
   };
+}
+
+/* ==================== mesajlar (DM) ==================== */
+const dmTime = ts => {
+  if (!ts) return "";
+  const d = new Date(Number(ts));
+  const today = new Date();
+  const same = d.toDateString() === today.toDateString();
+  return same
+    ? d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
+};
+function dmThreadListHtml() {
+  if (!state.user) return "";
+  const rows = state.dmThreads.filter(t => dmPeerOf(t));
+  if (!rows.length) return `<p class="dm-empty-mini">Henüz sohbet yok. Aşağıdan bir üyeyi arayıp mesaj gönder.</p>`;
+  return rows.map(t => {
+    const peer = dmPeerOf(t);
+    const p = state.profiles[peer] || {};
+    const name = dmPeerName(t, peer);
+    const unread = !!(t.lastAt && t.lastSender && t.lastSender !== state.user.uid && Number(t.lastAt) > dmReadAt(t.id));
+    return `<a class="dm-thread${currentView.name === "messages" && currentView.uid === peer ? " on" : ""}${unread ? " unread" : ""}" href="#/mesajlar/${encodeURIComponent(peer)}">
+      ${avatar(name, p.avatar)}
+      <span class="dm-thread-main"><b>${esc(name)}</b><small>${esc(t.lastMessage || "Yeni sohbet")}</small></span>
+      <span class="dm-thread-side">${t.lastAt ? `<small>${timeAgo(t.lastAt)}</small>` : ""}${unread ? `<i class="dm-dot"></i>` : ""}</span>
+    </a>`;
+  }).join("");
+}
+function dmMessagesHtml() {
+  if (!state.dmMessages.length) {
+    return `<div class="dm-start"><span>💬</span><b>Sohbetin başı</b><p>İlk mesajı sen yaz; mesajlar anlık olarak karşı tarafa iletilir.</p></div>`;
+  }
+  return state.dmMessages.map(m => {
+    const own = m.authorUid === state.user.uid;
+    const p = state.profiles[m.authorUid] || {};
+    const name = own ? ((myProfile() || {}).name || "Sen") : (m.authorName || p.name || "Üye");
+    return `<div class="dm-msg${own ? " me" : ""}">
+      ${own ? "" : avatar(name, p.avatar)}
+      <div class="dm-bubble">
+        <div class="dm-msg-meta"><b>${own ? "Sen" : esc(name)}</b><span>${esc(dmTime(m.createdAt))}</span></div>
+        <div class="dm-msg-body">${plainToHtml(m.body)}</div>
+      </div>
+    </div>`;
+  }).join("");
+}
+function stopDmMessagesWatch() {
+  if (dmMessagesUnsub) { dmMessagesUnsub(); dmMessagesUnsub = null; }
+  dmPeerUid = "";
+  if (currentView.name !== "messages") state.dmMessages = [];
+}
+function startDmMessagesWatch(tid, peer) {
+  stopDmMessagesWatch();
+  dmPeerUid = peer;
+  state.dmMessages = [];
+  if (!tid || !backend || !backend.watchDmMessages) return;
+  dmMessagesUnsub = backend.watchDmMessages(tid, list => {
+    if (dmPeerUid !== peer || currentView.name !== "messages" || currentView.uid !== peer) return;
+    state.dmMessages = list || [];
+    paintDmMessages();
+  }, () => syncDataError());
+}
+function paintDmMessages() {
+  const box = document.getElementById("dmMessages");
+  if (!box) return;
+  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 100;
+  box.innerHTML = dmMessagesHtml();
+  if (near || state.dmMessages.length <= 1) box.scrollTop = box.scrollHeight;
+  const t = state.dmThreads.find(x => dmPeerOf(x) === dmPeerUid);
+  if (t && t.lastAt) {
+    dmMarkRead(t.id, t.lastAt);
+    renderNotifBox();
+    refreshDmThreadList();
+  }
+}
+function dmSearchResultsHtml(q) {
+  const term = String(q || "").trim().toLowerCase();
+  if (!term || !state.user) return "";
+  const rows = state.dmUsers
+    .filter(u => u.uid !== state.user.uid && ((u.name || "").toLowerCase().includes(term) || String(u.uid).toLowerCase().includes(term)))
+    .slice(0, 8);
+  if (!rows.length) return `<p class="dm-search-empty">Üye bulunamadı.</p>`;
+  return rows.map(u => `<a class="dm-search-hit" href="#/mesajlar/${encodeURIComponent(u.uid)}">
+    ${avatar(u.name, u.avatar)}
+    <span><b>${esc(u.name || "Üye")}</b><small>${u.guest ? "Misafir" : "Üye"}</small></span>
+  </a>`).join("");
+}
+async function renderMessages(uid) {
+  if (!state.user) {
+    app.innerHTML = `<div class="page-card login-cta"><h1 style="font-size:1.3rem">Mesajlar</h1><p>Mesajlaşmak için giriş yap ya da misafir olarak devam et.</p><button class="btn primary" data-act="open-auth">Giriş yap / Kayıt ol</button></div>`;
+    renderFoot();
+    return;
+  }
+  if (uid && uid === state.user.uid) { location.hash = "#/mesajlar"; return; }
+  app.innerHTML = `<p class="skeleton">Mesajlar hazırlanıyor…</p>`;
+
+  try { state.dmUsers = (await backend.listUsers()) || []; } catch {}
+  let peer = "";
+  if (uid) {
+    let p = state.profiles[uid] || null;
+    if (!p) { try { p = await backend.getProfile(uid); } catch {} }
+    if (currentView.name !== "messages" || currentView.uid !== uid) return;
+    if (!p) {
+      app.innerHTML = `${crumbs([`<a href="#/mesajlar">Mesajlar</a>`, "Sohbet"])}${notFound("Üye bulunamadı.")}`;
+      renderFoot();
+      return;
+    }
+    state.profiles[uid] = p;
+    peer = uid;
+    try { await backend.ensureDmThread(uid); }
+    catch (e) {
+      if (currentView.name !== "messages" || currentView.uid !== uid) return;
+      app.innerHTML = `${crumbs([`<a href="#/mesajlar">Mesajlar</a>`, "Sohbet"])}
+        <div class="page-card"><p class="empty">Sohbet açılamadı: ${esc(e.message || "bilinmeyen hata")}. <a href="#/mesajlar" style="color:var(--link)">Mesajlara dön</a></p></div>`;
+      renderFoot();
+      return;
+    }
+  }
+  if (currentView.name !== "messages" || currentView.uid !== (uid || "")) return;
+  const peerProfile = peer ? (state.profiles[peer] || {}) : {};
+  const peerName = peerProfile.name || "Üye";
+  const thread = peer ? state.dmThreads.find(t => dmPeerOf(t) === peer) : null;
+  if (thread) dmMarkRead(thread.id, thread.lastAt);
+  await ensureProfiles(state.dmThreads.map(dmPeerOf).filter(Boolean));
+  if (currentView.name !== "messages" || currentView.uid !== (uid || "")) return;
+
+  app.innerHTML = `${crumbs(["Mesajlar"])}
+  <div class="dm-layout">
+    <aside class="dm-side">
+      <div class="dm-side-head"><b>Sohbetler</b><span>${nfmt(state.dmThreads.filter(t => dmPeerOf(t)).length)}</span></div>
+      <div class="dm-thread-list" id="dmThreadList">${dmThreadListHtml()}</div>
+      <div class="dm-search-wrap">
+        <input id="dmSearch" type="search" maxlength="40" placeholder="Üye ara..." autocomplete="off">
+        <div class="dm-search-results" id="dmSearchResults"></div>
+      </div>
+    </aside>
+    <section class="dm-main">
+      ${peer ? `<header class="dm-head">
+        <a class="dm-back" href="#/mesajlar" aria-label="Geri">←</a>
+        ${avatar(peerName, peerProfile.avatar)}
+        <div class="dm-head-main"><b>${esc(peerName)}</b><small>${peerProfile.guest ? "Misafir üye" : "Canlı mesajlaşma"}</small></div>
+        <a class="btn ghost sm" href="#/uye/${encodeURIComponent(peer)}">Profil</a>
+      </header>
+      <div class="dm-messages" id="dmMessages">${dmMessagesHtml()}</div>
+      <form class="dm-composer" id="dmForm">
+        <textarea id="dmBody" rows="2" maxlength="4000" placeholder="Mesaj yaz... (Enter gönderir, Shift+Enter alt satır)"></textarea>
+        <button class="btn primary" type="submit">Gönder</button>
+      </form>` : `<div class="dm-empty">
+        <span>💬</span><h2>Mesajlar</h2>
+        <p>Soldaki sohbetlerden birini seç ya da üye arayarak yeni bir sohbet başlat.</p>
+        <a class="btn ghost" href="#/uyeler">Üyelere göz at</a>
+      </div>`}
+    </section>
+  </div>`;
+  renderFoot();
+  renderNotifBox();
+
+  const search = document.getElementById("dmSearch");
+  const results = document.getElementById("dmSearchResults");
+  if (search && results) {
+    search.addEventListener("input", () => { results.innerHTML = dmSearchResultsHtml(search.value); });
+    search.addEventListener("focus", () => { results.innerHTML = dmSearchResultsHtml(search.value); });
+  }
+  if (peer) {
+    const tid = thread ? thread.id : dmThreadId(state.user.uid, peer);
+    startDmMessagesWatch(tid, peer);
+    const form = document.getElementById("dmForm");
+    const body = document.getElementById("dmBody");
+    if (form && body) {
+      body.focus();
+      body.addEventListener("keydown", ev => {
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+          ev.preventDefault();
+          if (form.requestSubmit) form.requestSubmit(); else form.dispatchEvent(new Event("submit", { cancelable: true }));
+        }
+      });
+      form.addEventListener("submit", async ev => {
+        ev.preventDefault();
+        const text = body.value.trim();
+        if (!text) return;
+        if (text.length > 4000) return toast("Mesaj en fazla 4.000 karakter olabilir.", true);
+        const btn = form.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        try {
+          const sentTid = await backend.sendDm(peer, text);
+          body.value = "";
+          if (!dmMessagesUnsub) startDmMessagesWatch(sentTid, peer);
+          body.focus();
+        } catch (e) {
+          toast(e.message || "Mesaj gönderilemedi.", true);
+        } finally { btn.disabled = false; }
+      });
+    }
+  }
+}
+
+/* ==================== topluluklar ==================== */
+const SERVER_ROLE_LABEL = { owner: "Kurucu", admin: "Yönetici", member: "Üye" };
+const ROLE_WEIGHT = { owner: 0, admin: 1, member: 2 };
+const serverChannelReadKey = (sid, cid) => "da.chRead." + ((state.user || {}).uid || "") + "." + sid + "." + cid;
+const serverChannelReadAt = (sid, cid) => { try { return Number(localStorage.getItem(serverChannelReadKey(sid, cid))) || 0; } catch { return 0; } };
+function serverMemberSort(a, b) {
+  return (ROLE_WEIGHT[a.role] ?? 9) - (ROLE_WEIGHT[b.role] ?? 9) || String(a.name || "").localeCompare(String(b.name || ""), "tr");
+}
+function serverChannelListHtml() {
+  if (!state.server) return "";
+  const text = state.serverChannels.filter(c => c.type !== "voice");
+  const voice = state.serverChannels.filter(c => c.type === "voice");
+  const unreadOf = c => {
+    const at = Number(c.lastMessageAt) || 0;
+    return !!(at && c.lastSender && c.lastSender !== state.user.uid && at > serverChannelReadAt(state.server.id, c.id));
+  };
+  const textRows = text.map(c => `<a class="srv-channel${c.id === state.serverChannelId ? " on" : ""}${unreadOf(c) ? " unread" : ""}" href="#/sunucu/${encodeURIComponent(state.server.id)}/${encodeURIComponent(c.id)}">
+    <span class="srv-channel-ico">#</span><span class="srv-channel-name">${esc(c.name)}</span>${unreadOf(c) ? `<i class="dm-dot"></i>` : ""}
+  </a>`).join("");
+  const voiceRows = voice.map(c => `<span class="srv-channel soon" title="Sesli kanallar ikinci aşamada geliyor">
+    <span class="srv-channel-ico">🔊</span><span class="srv-channel-name">${esc(c.name)}</span><small>yakında</small>
+  </span>`).join("");
+  return `${textRows ? `<div class="srv-group"><span class="srv-group-head">Metin kanalları</span>${textRows}</div>` : ""}
+    ${voiceRows ? `<div class="srv-group"><span class="srv-group-head">Ses kanalları</span>${voiceRows}</div>` : ""}
+    ${!textRows && !voiceRows ? `<p class="srv-empty-mini">Henüz kanal yok.</p>` : ""}`;
+}
+function serverMembersHtml() {
+  if (!state.server) return "";
+  const me = state.user.uid;
+  const myRole = state.server.myRole || "member";
+  const owner = myRole === "owner";
+  const admin = owner || myRole === "admin";
+  return [...state.serverMembers].sort(serverMemberSort).map(m => {
+    const p = state.profiles[m.uid] || {};
+    const name = p.name || m.name || "Üye";
+    const targetRole = m.role || "member";
+    const canEdit = (owner && targetRole !== "owner") || (myRole === "admin" && targetRole === "member");
+    const canKick = (owner && targetRole !== "owner" && m.uid !== me) || (myRole === "admin" && targetRole === "member");
+    return `<div class="srv-member">
+      ${avatar(name, p.avatar)}
+      <span class="srv-member-main"><b>${esc(name)}</b>
+        ${canEdit ? `<select class="role-select" data-role-select data-sid="${esc(state.server.id)}" data-uid="${esc(m.uid)}">
+          <option value="member"${targetRole === "member" ? " selected" : ""}>Üye</option>
+          <option value="admin"${targetRole === "admin" ? " selected" : ""}>Yönetici</option>
+        </select>` : `<span class="srv-role ${esc(targetRole)}">${SERVER_ROLE_LABEL[targetRole] || "Üye"}</span>`}
+      </span>
+      ${canKick ? `<button type="button" class="srv-kick" data-act="kick-member" data-sid="${esc(state.server.id)}" data-uid="${esc(m.uid)}" title="Sunucudan çıkar">×</button>` : ""}
+    </div>`;
+  }).join("") || `<p class="srv-empty-mini">Üye listesi boş.</p>`;
+}
+function serverMessagesHtml() {
+  if (!state.serverMessages.length) {
+    return `<div class="srv-start"><span>#</span><b>Kanalın başı</b><p>Bu kanalda ilk mesajı sen yaz.</p></div>`;
+  }
+  const myUid = state.user.uid;
+  const manager = ["owner", "admin"].includes((state.server || {}).myRole || "");
+  return state.serverMessages.map(m => {
+    const p = state.profiles[m.authorUid] || {};
+    const name = p.name || m.authorName || "Üye";
+    const canDel = manager || m.authorUid === myUid;
+    return `<div class="srv-msg${m.authorUid === myUid ? " me" : ""}">
+      ${avatar(name, p.avatar)}
+      <div class="srv-msg-main">
+        <div class="srv-msg-meta"><b>${esc(name)}</b><span>${esc(fullDate(m.createdAt))}</span>
+          ${canDel ? `<button type="button" class="srv-msg-del" data-act="del-channel-msg" data-sid="${esc(state.server.id)}" data-cid="${esc(state.serverChannelId)}" data-id="${esc(m.id)}" title="Mesajı sil">×</button>` : ""}
+        </div>
+        <div class="srv-msg-body">${plainToHtml(m.body)}</div>
+      </div>
+    </div>`;
+  }).join("");
+}
+function paintServerChannels() {
+  const box = document.getElementById("serverChannelList");
+  if (!box) return;
+  box.innerHTML = serverChannelListHtml();
+}
+function paintServerMembers() {
+  const box = document.getElementById("serverMemberList");
+  if (box) box.innerHTML = serverMembersHtml();
+  const count = document.getElementById("serverMemberCount");
+  if (count) count.textContent = nfmt(state.serverMembers.length);
+}
+function paintServerMessages() {
+  const box = document.getElementById("serverMessages");
+  if (!box) return;
+  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 100;
+  box.innerHTML = serverMessagesHtml();
+  if (near || state.serverMessages.length <= 1) box.scrollTop = box.scrollHeight;
+  if (state.server && state.serverChannelId) {
+    const last = state.serverMessages[state.serverMessages.length - 1];
+    try { localStorage.setItem(serverChannelReadKey(state.server.id, state.serverChannelId), String((last && last.createdAt) || Date.now())); } catch {}
+    paintServerChannels();
+  }
+}
+function clearServerWatch() {
+  serverUnsubs.forEach(fn => { try { fn(); } catch {} });
+  serverUnsubs = [];
+  if (serverChannelUnsub) { try { serverChannelUnsub(); } catch {} serverChannelUnsub = null; }
+  state.server = null;
+  state.serverChannels = [];
+  state.serverMembers = [];
+  state.serverMessages = [];
+  state.serverChannelId = "";
+}
+function stopServerChannelWatch() {
+  if (serverChannelUnsub) { try { serverChannelUnsub(); } catch {} serverChannelUnsub = null; }
+}
+function startServerChannelWatch(sid, cid) {
+  stopServerChannelWatch();
+  state.serverMessages = [];
+  const box = document.getElementById("serverMessages");
+  if (box) box.innerHTML = `<p class="skeleton">Mesajlar yükleniyor…</p>`;
+  if (!cid || !backend || !backend.watchChannelMessages) return;
+  serverChannelUnsub = backend.watchChannelMessages(sid, cid, list => {
+    if (currentView.name !== "server" || currentView.sid !== sid || state.serverChannelId !== cid) return;
+    state.serverMessages = list || [];
+    paintServerMessages();
+  }, () => syncDataError());
+}
+function startServerWatch(sid) {
+  serverUnsubs.push(backend.watchServerChannels(sid, list => {
+    if (currentView.name !== "server" || currentView.sid !== sid) return;
+    state.serverChannels = list || [];
+    paintServerChannels();
+    if (state.serverChannelId && !state.serverChannels.some(c => c.id === state.serverChannelId)) {
+      const first = state.serverChannels.find(c => c.type === "text");
+      location.hash = "#/sunucu/" + encodeURIComponent(sid) + (first ? "/" + encodeURIComponent(first.id) : "");
+    }
+  }, () => syncDataError()));
+  serverUnsubs.push(backend.watchServerMembers(sid, list => {
+    if (currentView.name !== "server" || currentView.sid !== sid) return;
+    state.serverMembers = list || [];
+    ensureProfiles(state.serverMembers.map(m => m.uid)).then(() => paintServerMembers());
+    paintServerMembers();
+  }, () => syncDataError()));
+}
+function bindServerJoinForm(returnSid) {
+  const form = document.getElementById("serverJoinForm");
+  if (!form) return;
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const input = document.getElementById("serverCode");
+    const code = input.value.trim();
+    if (code.length < 4) return toast("Davet kodu geçersiz.", true);
+    const btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      const sid = await backend.joinServerByCode(code);
+      toast("Topluluğa katıldın.");
+      location.hash = "#/sunucu/" + encodeURIComponent(sid);
+    } catch (e) {
+      toast(e.message || "Katılınamadı.", true);
+    } finally { btn.disabled = false; }
+  });
+}
+async function renderServers() {
+  if (!state.user) {
+    app.innerHTML = `<div class="page-card login-cta"><h1 style="font-size:1.3rem">Topluluklar</h1><p>Sunuculara katılmak ve kendi topluluğunu açmak için giriş yap.</p><button class="btn primary" data-act="open-auth">Giriş yap / Kayıt ol</button></div>`;
+    renderFoot();
+    return;
+  }
+  app.innerHTML = `<p class="skeleton">Topluluklar yükleniyor…</p>`;
+  let mine = [], pub = [];
+  try { [mine, pub] = await Promise.all([backend.listMyServers(), backend.listPublicServers()]); } catch {}
+  if (currentView.name !== "servers") return;
+  state.myServers = mine || [];
+  state.publicServers = pub || [];
+  syncDataError();
+  const myIds = new Set(state.myServers.map(s => s.id));
+  const publicRows = state.publicServers.filter(s => !myIds.has(s.sid || s.id));
+  app.innerHTML = `${crumbs(["Topluluklar"])}
+  <div class="page-head"><div><h1>Topluluklar</h1><div class="sub">Kendi sunucunu aç, davet koduyla katıl veya sohbet et.</div></div></div>
+  <div class="srv-create-grid">
+    <form class="page-card srv-form" id="serverCreateForm">
+      <h2>Yeni topluluk</h2>
+      <p class="hint">Sunucu açınca #genel ve #sohbet kanalları hazır gelir.</p>
+      <div class="field"><label for="serverName">Topluluk adı</label><input id="serverName" maxlength="40" placeholder="örn. Donanım Avcıları" required></div>
+      <label class="check-row"><input type="checkbox" id="serverPublic"> Herkese açık vitrinde göster</label>
+      <button class="btn primary" type="submit">Topluluğu oluştur</button>
+    </form>
+    <form class="page-card srv-form" id="serverJoinForm">
+      <h2>Davet koduyla katıl</h2>
+      <p class="hint">Arkadaşının paylaştığı 8 karakterlik kodu gir.</p>
+      <div class="field"><label for="serverCode">Davet kodu</label><input id="serverCode" maxlength="12" placeholder="AB12CD34" autocomplete="off" required></div>
+      <button class="btn" type="submit">Topluluğa katıl</button>
+    </form>
+  </div>
+  <section class="block">
+    <div class="block-head"><h2>Sunucuların</h2><span class="sub-count">${nfmt(state.myServers.length)}</span></div>
+    <div class="srv-grid">${state.myServers.map(s => `<a class="srv-card" href="#/sunucu/${encodeURIComponent(s.id)}">
+      <span class="srv-ico" style="--c:${esc(s.color || avatarColor(s.name))}">${esc(s.icon || initials(s.name))}</span>
+      <span class="srv-card-main"><b>${esc(s.name)}</b><small>${SERVER_ROLE_LABEL[s.myRole] || "Üye"} · ${s.public ? "Açık" : "Davetli"}</small></span>
+      <span class="srv-card-go">Aç →</span>
+    </a>`).join("") || emptyBox("Henüz bir topluluğa katılmadın. Yukarıdan oluştur veya davet koduyla katıl.")}</div>
+  </section>
+  ${publicRows.length ? `<section class="block">
+    <div class="block-head"><h2>Keşfet</h2><span class="sub-count">${nfmt(publicRows.length)} açık topluluk</span></div>
+    <div class="srv-grid">${publicRows.map(s => `<div class="srv-card">
+      <span class="srv-ico" style="--c:${esc(s.color || avatarColor(s.name))}">${esc(s.icon || initials(s.name))}</span>
+      <span class="srv-card-main"><b>${esc(s.name)}</b><small>Kurucu: ${esc(s.ownerName || "Üye")} · Açık topluluk</small></span>
+      <button class="btn primary sm" data-act="join-public" data-id="${esc(s.sid || s.id)}">Katıl</button>
+    </div>`).join("")}</div>
+  </section>` : ""}`;
+  renderFoot();
+  const createForm = document.getElementById("serverCreateForm");
+  createForm.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const name = document.getElementById("serverName").value.trim();
+    const isPublic = document.getElementById("serverPublic").checked;
+    if (name.length < 2) return toast("Topluluk adı en az 2 karakter olmalı.", true);
+    const btn = createForm.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      const sid = await backend.createServer({ name, isPublic });
+      toast("Topluluk oluşturuldu.");
+      location.hash = "#/sunucu/" + encodeURIComponent(sid);
+    } catch (e) {
+      toast(saveErrorText(e, "Topluluk oluşturulamadı."), true);
+    } finally { btn.disabled = false; }
+  });
+  bindServerJoinForm();
+}
+async function renderServer(sid, cid) {
+  if (!state.user) {
+    app.innerHTML = `<div class="page-card login-cta"><h1 style="font-size:1.3rem">Topluluk</h1><p>Sunucuyu görmek için giriş yap.</p><button class="btn primary" data-act="open-auth">Giriş yap / Kayıt ol</button></div>`;
+    renderFoot();
+    return;
+  }
+  clearServerWatch();
+  if (!sid) {
+    app.innerHTML = `${crumbs([`<a href="#/topluluklar">Topluluklar</a>`, "Sunucu"])}${notFound("Sunucu bulunamadı.")}`;
+    renderFoot();
+    return;
+  }
+  app.innerHTML = `<p class="skeleton">Sunucu yükleniyor…</p>`;
+  let s = null;
+  try { s = await backend.getServer(sid); } catch {}
+  if (currentView.name !== "server" || currentView.sid !== sid) return;
+  if (!s) {
+    app.innerHTML = `${crumbs([`<a href="#/topluluklar">Topluluklar</a>`, "Sunucu"])}
+      <div class="page-card login-cta">
+        <h1 style="font-size:1.3rem">Bu sunucuya erişimin yok</h1>
+        <p>Sunucu davetli olabilir. Davet kodunu girerek katılabilirsin.</p>
+        <form class="form" id="serverJoinForm" style="max-width:22rem;margin:0 auto;text-align:left">
+          <div class="field"><label for="serverCode">Davet kodu</label><input id="serverCode" maxlength="12" placeholder="AB12CD34" autocomplete="off" required></div>
+          <button class="btn primary" type="submit">Katıl</button>
+        </form>
+        <p style="margin-top:.9rem"><a href="#/topluluklar" style="color:var(--link)">Topluluklara dön</a></p>
+      </div>`;
+    renderFoot();
+    bindServerJoinForm(sid);
+    return;
+  }
+  state.server = s;
+  let channels = [], members = [];
+  try { [channels, members] = await Promise.all([backend.listServerChannels(sid), backend.listServerMembers(sid)]); } catch {}
+  if (currentView.name !== "server" || currentView.sid !== sid) return;
+  state.serverChannels = channels || [];
+  state.serverMembers = members || [];
+  ensureProfiles(state.serverMembers.map(m => m.uid)).then(() => paintServerMembers());
+  const textChannels = state.serverChannels.filter(c => c.type !== "voice");
+  let selected = textChannels.find(c => c.id === cid) || textChannels[0] || null;
+  state.serverChannelId = selected ? selected.id : "";
+  const myRole = s.myRole || "member";
+  const manager = myRole === "owner" || myRole === "admin";
+  const owner = myRole === "owner";
+  app.innerHTML = `${crumbs([`<a href="#/topluluklar">Topluluklar</a>`, esc(s.name)])}
+  <div class="server-shell">
+    <aside class="server-side">
+      <div class="server-side-head">
+        <span class="srv-ico big" style="--c:${esc(s.color || avatarColor(s.name))}">${esc(s.icon || initials(s.name))}</span>
+        <span class="server-side-main"><b>${esc(s.name)}</b><small>${SERVER_ROLE_LABEL[myRole] || "Üye"} · ${s.public ? "Açık" : "Davetli"}</small></span>
+      </div>
+      <div class="server-invite"><code>${esc(s.inviteCode || "—")}</code><button type="button" class="btn ghost sm" data-act="copy-invite" data-code="${esc(s.inviteCode || "")}">Kopyala</button></div>
+      <div class="srv-side-actions">${manager ? `<button type="button" class="btn ghost sm" data-act="add-channel" data-sid="${esc(sid)}">+ Kanal</button>` : ""}</div>
+      <div class="srv-channel-groups" id="serverChannelList">${serverChannelListHtml()}</div>
+      <div class="srv-side-foot">
+        <a class="btn ghost sm" href="#/topluluklar">← Topluluklar</a>
+        ${owner ? `<button type="button" class="btn danger sm" data-act="delete-server" data-id="${esc(sid)}">Sunucuyu sil</button>` : `<button type="button" class="btn ghost sm" data-act="leave-server" data-id="${esc(sid)}">Ayrıl</button>`}
+      </div>
+    </aside>
+    <section class="server-main">
+      ${selected ? `<header class="srv-head"><div><b># ${esc(selected.name)}</b><small>Metin kanalı · ${nfmt(state.serverMembers.length)} üye</small></div>
+        <div class="srv-head-actions"><span class="srv-live">● canlı</span>${manager ? `<button type="button" class="btn ghost sm" data-act="del-channel" data-sid="${esc(sid)}" data-cid="${esc(selected.id)}">Kanalı sil</button>` : ""}</div></header>
+        <div class="srv-messages" id="serverMessages"><p class="skeleton">Mesajlar yükleniyor…</p></div>
+        ${isBanned()
+          ? `<div class="srv-composer banned"><p>Hesabın askıya alındı; mesaj yazamazsın.</p></div>`
+          : `<form class="srv-composer" id="serverForm">
+              <textarea id="serverBody" rows="2" maxlength="4000" placeholder="#${esc(selected.name)} kanalına mesaj yaz... (Enter gönderir)"></textarea>
+              <button class="btn primary" type="submit">Gönder</button>
+            </form>`}` : `<div class="srv-nochannel"><span>#</span><p>Henüz metin kanalı yok.${manager ? " Soldaki “+ Kanal” düğmesiyle bir kanal aç." : " Yöneticinin kanal açmasını bekle."}</p></div>`}
+    </section>
+    <aside class="server-members-panel">
+      <div class="srv-members-head"><b>Üyeler</b><span id="serverMemberCount">${nfmt(state.serverMembers.length)}</span></div>
+      <div class="srv-member-list" id="serverMemberList">${serverMembersHtml()}</div>
+    </aside>
+  </div>`;
+  renderFoot();
+  startServerWatch(sid);
+  if (selected) {
+    startServerChannelWatch(sid, selected.id);
+    const form = document.getElementById("serverForm");
+    const body = document.getElementById("serverBody");
+    if (form && body) {
+      body.focus();
+      body.addEventListener("keydown", ev => {
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+          ev.preventDefault();
+          if (form.requestSubmit) form.requestSubmit(); else form.dispatchEvent(new Event("submit", { cancelable: true }));
+        }
+      });
+      form.addEventListener("submit", async ev => {
+        ev.preventDefault();
+        const text = body.value.trim();
+        if (!text) return;
+        if (text.length > 4000) return toast("Mesaj en fazla 4.000 karakter olabilir.", true);
+        const btn = form.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        try {
+          await backend.sendChannelMessage(sid, selected.id, text);
+          body.value = "";
+          body.focus();
+        } catch (e) {
+          toast(e.message || "Mesaj gönderilemedi.", true);
+        } finally { btn.disabled = false; }
+      });
+    }
+  }
 }
 
 /* ==================== hesap ayarları ==================== */
@@ -1798,9 +2513,113 @@ document.addEventListener("click", async ev => {
       state.draft.replyTopic = currentView.id;
       ta.focus();
     }
+    else if (act === "notif-toggle") {
+      ev.preventDefault();
+      state.notifOpen = !state.notifOpen;
+      renderNotifBox();
+    }
+    else if (act === "notif-close") {
+      ev.preventDefault();
+      state.notifOpen = false;
+      renderNotifBox();
+    }
+    else if (act === "notif-open") {
+      state.notifOpen = false;
+      renderNotifBox();
+    }
+    else if (act === "notify-enable") {
+      ev.preventDefault();
+      await enableDesktopNotifications();
+    }
+    else if (act === "notify-setting") {
+      ev.preventDefault();
+      toggleDesktopSetting();
+    }
+    else if (act === "copy-invite") {
+      ev.preventDefault();
+      const code = el.dataset.code || "";
+      if (!code) return;
+      try { await navigator.clipboard.writeText(code); toast("Davet kodu kopyalandı: " + code); }
+      catch { toast("Davet kodu: " + code, false); }
+    }
+    else if (act === "join-public") {
+      ev.preventDefault();
+      if (!state.user) return openAuth("login");
+      el.disabled = true;
+      try {
+        const sid = await backend.joinPublicServer(el.dataset.id);
+        toast("Topluluğa katıldın.");
+        location.hash = "#/sunucu/" + encodeURIComponent(sid);
+      } finally { el.disabled = false; }
+    }
+    else if (act === "leave-server") {
+      ev.preventDefault();
+      if (!confirm("Bu topluluktan ayrılmak istediğine emin misin?")) return;
+      await backend.leaveServer(el.dataset.id);
+      toast("Topluluktan ayrıldın.");
+      clearServerWatch();
+      location.hash = "#/topluluklar";
+    }
+    else if (act === "delete-server") {
+      ev.preventDefault();
+      if (!confirm("Sunucu, tüm kanalları ve mesajlarıyla birlikte kalıcı olarak silinsin mi?")) return;
+      await backend.deleteServer(el.dataset.id);
+      toast("Sunucu silindi.");
+      clearServerWatch();
+      location.hash = "#/topluluklar";
+    }
+    else if (act === "add-channel") {
+      ev.preventDefault();
+      const name = prompt("Yeni metin kanalı adı (örn. sohbet):");
+      if (name == null) return;
+      try {
+        await backend.createChannel(el.dataset.sid, { name, type: "text" });
+        toast("Kanal oluşturuldu.");
+      } catch (e) { toast(e.message || "Kanal oluşturulamadı.", true); }
+    }
+    else if (act === "del-channel") {
+      ev.preventDefault();
+      if (!confirm("Bu kanal ve içindeki tüm mesajlar silinsin mi?")) return;
+      const sid = el.dataset.sid;
+      await backend.deleteChannel(sid, el.dataset.cid);
+      toast("Kanal silindi.");
+      location.hash = "#/sunucu/" + encodeURIComponent(sid);
+    }
+    else if (act === "kick-member") {
+      ev.preventDefault();
+      if (!confirm("Bu üye sunucudan çıkarılsın mı?")) return;
+      await backend.kickServerMember(el.dataset.sid, el.dataset.uid);
+      toast("Üye çıkarıldı.");
+    }
+    else if (act === "del-channel-msg") {
+      ev.preventDefault();
+      if (!confirm("Mesaj silinsin mi?")) return;
+      await backend.deleteChannelMessage(el.dataset.sid, el.dataset.cid, el.dataset.id);
+      toast("Mesaj silindi.");
+    }
   } catch (e) {
     toast(e.message || "İşlem başarısız.", true);
   }
+});
+
+document.addEventListener("change", async ev => {
+  const sel = ev.target.closest("[data-role-select]");
+  if (!sel) return;
+  const sid = sel.dataset.sid, uid = sel.dataset.uid, role = sel.value;
+  sel.disabled = true;
+  try {
+    await backend.setServerMemberRole(sid, uid, role);
+    toast("Rol güncellendi.");
+  } catch (e) {
+    toast(e.message || "Rol güncellenemedi.", true);
+  } finally { sel.disabled = false; }
+});
+
+document.addEventListener("click", ev => {
+  if (!state.notifOpen || !notifbox) return;
+  if (notifbox.contains(ev.target) || ev.target.closest("[data-act^='notif']")) return;
+  state.notifOpen = false;
+  renderNotifBox();
 });
 
 modal.addEventListener("click", ev => { if (ev.target === modal) closeAuth(); });
