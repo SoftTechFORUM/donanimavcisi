@@ -24,6 +24,13 @@ service cloud.firestore {
       let t = /databases/$(database)/documents/topics/$(topicId);
       return exists(t) && get(t).data.get('locked', false) == true;
     }
+    // Profil görsellerinin boyutu; alan yoksa veya eski kayıtta null ise geçer
+    function mediaOk() {
+      let a = request.resource.data.get('avatar', '');
+      let b = request.resource.data.get('banner', '');
+      return (a == null || (a is string && a.size() <= 80000))
+        && (b == null || (b is string && b.size() <= 450000));
+    }
 
     // Site ayarları, bölümler, sayfalar: herkes okur, yalnızca yönetici yazar
     match /config/site {
@@ -53,32 +60,32 @@ service cloud.firestore {
     }
 
     // CPS testi: herkes okur; kişi yalnızca kendi süre rekorunu daha yükseğe taşır
-    match /cps/{duration} {
+    match /cps/{sec} {
       allow read: if true;
       match /scores/{uid} {
         allow read: if true;
         allow create: if signedIn()
           && !banned()
           && request.auth.uid == uid
-          && duration in ['1', '5', '10', '15', '30']
+          && sec in ['1', '5', '10', '15', '30']
           && request.resource.data.uid == request.auth.uid
-          && request.resource.data.duration == int(duration)
+          && request.resource.data.duration == int(sec)
           && request.resource.data.name is string
           && request.resource.data.name.size() <= 40
           && request.resource.data.score is int
           && request.resource.data.score >= 0
-          && request.resource.data.score <= int(duration) * 30;
+          && request.resource.data.score <= int(sec) * 30;
         allow update: if signedIn()
           && !banned()
           && request.auth.uid == uid
-          && duration in ['1', '5', '10', '15', '30']
+          && sec in ['1', '5', '10', '15', '30']
           && request.resource.data.uid == request.auth.uid
-          && request.resource.data.duration == int(duration)
+          && request.resource.data.duration == int(sec)
           && request.resource.data.name is string
           && request.resource.data.name.size() <= 40
           && request.resource.data.score is int
           && request.resource.data.score >= resource.data.score
-          && request.resource.data.score <= int(duration) * 30;
+          && request.resource.data.score <= int(sec) * 30;
         allow delete: if isAdmin();
       }
     }
@@ -91,16 +98,14 @@ service cloud.firestore {
         && request.resource.data.name is string
         && request.resource.data.name.size() >= 2
         && request.resource.data.name.size() <= 40
-        && request.resource.data.get('avatar', '').size() <= 80000
-        && request.resource.data.get('banner', '').size() <= 450000;
+        && mediaOk();
       allow update: if isAdmin()
         || (signedIn()
             && request.auth.uid == uid
             && request.resource.data.name is string
             && request.resource.data.name.size() >= 2
             && request.resource.data.name.size() <= 40
-            && request.resource.data.get('avatar', '').size() <= 80000
-            && request.resource.data.get('banner', '').size() <= 450000
+            && mediaOk()
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['name', 'bio', 'avatar', 'banner', 'location', 'website', 'signature', 'updatedAt', 'topicCount', 'replyCount']))
         // Moderatörler sildikleri içeriğin sayaçlarını düşebilsin (yalnızca sayaçlar)

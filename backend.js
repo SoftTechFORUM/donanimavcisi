@@ -541,8 +541,6 @@
     const mapTopic = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt), lastReplyAt: ms(x.lastReplyAt) }; };
     const mapReply = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt) }; };
     const mapUser = d => { const x = d.data(); return { ...x, id: d.id, uid: x.uid || d.id, createdAt: ms(x.createdAt), updatedAt: ms(x.updatedAt) }; };
-    // Liste sorgularında banner taşınmaz; yalnızca profil sayfası tam kaydı okur
-    const PROFILE_FIELDS = ["uid", "name", "avatar", "bio", "location", "website", "signature", "topicCount", "replyCount", "guest", "createdAt", "updatedAt"];
     const mapCps = d => { const x = d.data(); return { ...x, uid: d.id, score: Number(x.score) || 0, cps: Number(x.cps) || 0, updatedAt: ms(x.updatedAt) }; };
     let dataError = "";
     let resolveAuthReady;
@@ -697,7 +695,7 @@
           const chunk = list.slice(i, i + 10);
           if (!chunk.length) continue;
           try {
-            const snap = await F.getDocs(F.query(F.collection(db, "users"), F.select(...PROFILE_FIELDS), F.where(F.documentId(), "in", chunk)));
+            const snap = await F.getDocs(F.query(F.collection(db, "users"), F.where(F.documentId(), "in", chunk)));
             snap.docs.forEach(d => { out[d.id] = mapUser(d); });
             dataError = "";
           } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Profiller okunamadı:", dataError); }
@@ -726,7 +724,7 @@
       async listUsers() {
         await authReady;
         try {
-          const snap = await F.getDocs(F.query(F.collection(db, "users"), F.select(...PROFILE_FIELDS), F.limit(500)));
+          const snap = await F.getDocs(F.query(F.collection(db, "users"), F.limit(500)));
           dataError = "";
           return snap.docs.map(mapUser).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Üyeler okunamadı:", dataError); return []; }

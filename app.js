@@ -606,9 +606,9 @@ function banBanner() {
 function dataErrorBanner() {
   if (!state.dataError) return "";
   const hint = state.isAdmin
-    ? "Firebase Console → Firestore → Rules bölümüne <code>firebase-rules.txt</code> içeriğini yapıştırıp Publish et, sonra sayfayı yenile."
-    : "Site yöneticisinin Firestore güvenlik kurallarını güncellemesi gerekiyor.";
-  return `<div class="demo-banner err-banner"><span>⚠</span><div><b>Veri izni hatası:</b> ${esc(state.dataError)}. ${hint}</div></div>`;
+    ? "Kuralları Firebase Console → Firestore → Rules bölümünde Publish et; sorun sürerse güncel dosyaların yüklendiğinden emin ol."
+    : "Site yöneticisinin Firestore ayarlarını güncellemesi gerekiyor.";
+  return `<div class="demo-banner err-banner"><span>⚠</span><div><b>Veri hatası:</b> ${esc(state.dataError)}. ${hint}</div></div>`;
 }
 
 function syncDataError() {
