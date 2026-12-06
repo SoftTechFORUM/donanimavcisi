@@ -19,6 +19,11 @@ service cloud.firestore {
         && exists(ban)
         && (get(ban).data.until == null || get(ban).data.until > request.time);
     }
+    // Konu kilitliyse yeni yanıt yazılamaz
+    function topicLocked(topicId) {
+      let t = /databases/$(database)/documents/topics/$(topicId);
+      return exists(t) && get(t).data.get('locked', false) == true;
+    }
 
     // Site ayarları, bölümler, sayfalar: herkes okur, yalnızca yönetici yazar
     match /config/site {
@@ -32,6 +37,19 @@ service cloud.firestore {
     match /pages/{id} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+
+    // Haberler: herkes okur, yalnızca yönetici yazar
+    match /news/{id} {
+      allow read: if true;
+      allow create: if isAdmin()
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 3
+        && request.resource.data.title.size() <= 160
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 60000;
+      allow update, delete: if isAdmin();
     }
 
     // Üye profilleri: herkes okur; kişi yalnızca kendi profilini düzenler
@@ -84,8 +102,11 @@ service cloud.firestore {
         && request.resource.data.body.size() >= 1
         && request.resource.data.body.size() <= 20000
         && request.resource.data.replyCount == 0;
-      // Üyeler yalnızca yanıt sayacı ve son yanıt zamanını güncelleyebilir
+      // Moderatörler sabitleyebilir/kilitleyebilir; üyeler yalnızca yanıt sayacı ve son yanıt zamanını günceller
       allow update: if isAdmin()
+        || (isMod()
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['pinned', 'locked', 'replyCount', 'lastReplyAt']))
         || (signedIn()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['replyCount', 'lastReplyAt']));
       allow delete: if isMod() && !banned();
@@ -94,6 +115,7 @@ service cloud.firestore {
         allow read: if true;
         allow create: if signedIn()
           && !banned()
+          && !topicLocked(id)
           && request.resource.data.authorUid == request.auth.uid
           && request.resource.data.body is string
           && request.resource.data.body.size() >= 1

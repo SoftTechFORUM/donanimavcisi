@@ -31,7 +31,9 @@ const state = {
   bans: [],
   admins: [],
   mods: [],
-  pageEdit: null
+  news: [],
+  pageEdit: null,
+  newsEdit: null
 };
 
 /* ==================== yardımcılar ==================== */
@@ -70,7 +72,7 @@ function renderUserbox() {
   const p = state.profile || {};
   const name = p.name || state.user.name;
   const role = state.isAdmin ? "Yönetici" : "Üye";
-  userbox.innerHTML = `<a class="userchip" href="index.html#/uye/${encodeURIComponent(state.user.uid)}" target="_blank" rel="noopener" title="Profilim">${avatar(name, p.avatar)}<span><b>${esc(name)}</b><small>${role}</small></span></a><button class="btn ghost sm" id="adminLogout">Çıkış</button>`;
+  userbox.innerHTML = `<a class="userchip" href="forum.html#/uye/${encodeURIComponent(state.user.uid)}" target="_blank" rel="noopener" title="Profilim">${avatar(name, p.avatar)}<span><b>${esc(name)}</b><small>${role}</small></span></a><button class="btn ghost sm" id="adminLogout">Çıkış</button>`;
   document.getElementById("adminLogout").onclick = async () => { try { await backend.logout(); toast("Çıkış yapıldı."); } catch (e) { toast(e.message, true); } };
 }
 
@@ -91,6 +93,7 @@ async function boot() {
   backend.watchCategories(l => { state.cats = l || []; refreshIfAdmin(); });
   backend.watchTopics(l => { state.topics = l || []; refreshIfAdmin(); });
   backend.watchPages(l => { state.pages = l || []; refreshIfAdmin(); });
+  if (backend.watchNews) backend.watchNews(l => { state.news = l || []; refreshIfAdmin(); });
 
   backend.onAuth(async u => {
     state.user = u;
@@ -103,6 +106,7 @@ async function boot() {
     }
     renderUserbox();
     if (u && state.isAdmin) {
+      if (location.hash === "#news") state.section = "news";
       state.section = state.section || "dashboard";
       renderShell();
       loadMembers();
@@ -138,6 +142,7 @@ function refreshIfAdmin() {
   const sec = state.section;
   if (sec === "settings" || sec === "import" || sec === "cats" || sec === "users") return;
   if (sec === "pages" && state.pageEdit) return;
+  if (sec === "news" && state.newsEdit) return;
   renderSection();
 }
 
@@ -201,11 +206,12 @@ function renderShell() {
     <aside class="side-admin">
       <nav id="sideNav">
         <a href="#" data-sec="dashboard">Genel bakış</a>
+        <a href="#" data-sec="news">Haberler</a>
         <a href="#" data-sec="mod">Moderasyon</a>
         <a href="#" data-sec="users">Üyeler</a>
         <a href="#" data-sec="cats">Kategoriler</a>
         <a href="#" data-sec="pages">Sayfalar</a>
-        <a href="#" data-sec="settings">Site ayarları</a>
+        <a href="#" data-sec="settings">Site kurucu</a>
         <a href="#" data-sec="import">İçe aktar</a>
         <a href="#" data-sec="setup">Kurulum</a>
       </nav>
@@ -227,6 +233,7 @@ function renderSection() {
   markNav();
   try {
     if (state.section === "dashboard") renderDashboard();
+    else if (state.section === "news") renderNews();
     else if (state.section === "mod") renderMod();
     else if (state.section === "users") renderUsers();
     else if (state.section === "cats") renderCats();
@@ -243,6 +250,7 @@ function renderSection() {
 function renderDashboard() {
   const totalMsgs = state.topics.reduce((a, t) => a + (t.replyCount || 0), 0);
   const recent = state.topics.slice(0, 5);
+  const dataErr = backend.getDataError ? backend.getDataError() : "";
   content().innerHTML = `
     <div class="page-head"><div><h1>Genel bakış</h1>
       <div class="sub">${state.mode === "demo" ? "Demo modu — veriler yalnızca bu tarayıcıda" : "Firebase'e bağlı"}</div></div></div>
@@ -255,17 +263,24 @@ function renderDashboard() {
       <div class="scard"><b>${nfmt(state.bans.filter(banActive).length)}</b><span>aktif ban</span></div>
       <div class="scard"><b>${nfmt(state.cats.length)}</b><span>bölüm</span></div>
       <div class="scard"><b>${nfmt(state.pages.length)}</b><span>sayfa</span></div>
+      <div class="scard"><b>${nfmt(state.news.length)}</b><span>haber</span></div>
     </div>
+    ${dataErr ? `<div class="admin-card" style="border-color:#f43f5e66">
+      <h2 style="color:#ffb3c0">⚠ Veri izni hatası</h2>
+      <p class="kv" style="display:block;margin:.2rem 0 .6rem">Firestore isteği reddedildi: <b>${esc(dataErr)}</b>. Profiller ve üyeler bu yüzden görünmüyor olabilir.</p>
+      <p class="kv" style="display:block;margin:0">Firebase Console → Firestore → Rules bölümüne <b>firebase-rules.txt</b> içeriğini yapıştırıp <b>Publish</b> et, ardından sayfayı yenile.</p>
+    </div>` : ""}
     <div class="admin-card">
       <h2>Hesap</h2>
       <div class="kv">Giriş: <b>${esc(state.user.name)}</b>${state.user.email ? " · " + esc(state.user.email) : ""}
         <span class="uid">${esc(state.user.uid)}</span>
         <button class="btn sm" data-copy-uid="${esc(state.user.uid)}">UID kopyala</button></div>
       <div class="quick" style="margin-top:.8rem">
+        <button class="btn sm" data-sec="news">Haberler</button>
         <button class="btn sm" data-sec="mod">Moderasyon</button>
         <button class="btn sm" data-sec="users">Üyeler</button>
         <button class="btn sm" data-sec="pages">Teknoloji sayfası</button>
-        <button class="btn sm" data-sec="settings">Site ayarları</button>
+        <button class="btn sm" data-sec="settings">Site kurucu</button>
       </div>
     </div>
     <div class="admin-card">
@@ -276,7 +291,7 @@ function renderDashboard() {
     <div class="admin-card">
       <h2>Son konular</h2>
       ${recent.map(t => `<div class="arow"><div class="main"><b>${esc(t.title)}</b><small>${esc(catName(t.catId))} · ${esc(t.authorName)} · ${timeAgo(t.lastReplyAt)}</small></div>
-        <div class="acts"><a class="btn sm ghost" href="index.html#/konu/${encodeURIComponent(t.id)}" target="_blank" rel="noopener">Aç</a></div></div>`).join("") || `<p class="mini-empty">Henüz konu yok.</p>`}
+        <div class="acts"><a class="btn sm ghost" href="forum.html#/konu/${encodeURIComponent(t.id)}" target="_blank" rel="noopener">Aç</a></div></div>`).join("") || `<p class="mini-empty">Henüz konu yok.</p>`}
     </div>`;
   content().querySelectorAll("[data-copy-uid]").forEach(b => b.onclick = () => copyText(b.dataset.copyUid));
   document.getElementById("seedBtn").onclick = seedDefaults;
@@ -299,7 +314,7 @@ async function seedDefaults() {
       created++;
     }
     if (!state.topics.length) {
-      await backend.createTopic({ catId: "duyurular", title: DA.defaults.welcome.title, body: DA.defaults.welcome.body });
+      await backend.createTopic({ catId: "duyurular", title: DA.defaults.welcome.title, body: DA.defaults.welcome.body, format: "markdown" });
       created++;
     }
     toast(created ? created + " öğe oluşturuldu." : "Her şey zaten mevcut.");
@@ -309,19 +324,70 @@ async function seedDefaults() {
 }
 
 /* ==================== moderasyon ==================== */
+function modRowHtml(t) {
+  return `<div class="arow mod-row" data-title="${esc(String(t.title || "").toLowerCase())}" data-cat="${esc(t.catId)}" data-flags="${t.pinned ? "pinned " : ""}${t.locked ? "locked" : ""}${!t.pinned && !t.locked ? "normal" : ""}">
+    <div class="main"><b>${t.pinned ? '<span class="badge pin">Sabit</span> ' : ""}${t.locked ? '<span class="badge lock">Kilitli</span> ' : ""}${esc(t.title)}</b>
+      <small>${esc(catName(t.catId))} · ${esc(t.authorName)}${t.guest ? " (misafir)" : ""} · ${nfmt(t.replyCount)} yanıt · ${timeAgo(t.lastReplyAt)}</small></div>
+    <div class="acts">
+      <a class="btn sm ghost" href="forum.html#/konu/${encodeURIComponent(t.id)}" target="_blank" rel="noopener">Aç</a>
+      <button class="btn sm" data-pin="${esc(t.id)}" data-on="${t.pinned ? "1" : ""}">${t.pinned ? "Sabitlemeyi kaldır" : "Sabitle"}</button>
+      <button class="btn sm" data-lock="${esc(t.id)}" data-on="${t.locked ? "1" : ""}">${t.locked ? "Kilidi aç" : "Kilitle"}</button>
+      <button class="btn sm danger" data-del-topic="${esc(t.id)}" data-title="${esc(t.title)}">Sil</button>
+    </div></div>`;
+}
+
 function renderMod() {
-  const list = [...state.topics].sort((a, b) => (b.lastReplyAt || 0) - (a.lastReplyAt || 0));
+  const list = [...state.topics].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastReplyAt || 0) - (a.lastReplyAt || 0));
   content().innerHTML = `
-    <div class="page-head"><div><h1>Moderasyon</h1><div class="sub">${nfmt(list.length)} konu</div></div></div>
+    <div class="page-head"><div><h1>Moderasyon</h1><div class="sub">${nfmt(list.length)} konu</div></div>
+      <div class="search users-search"><input id="modSearch" placeholder="Konu ara..." autocomplete="off"></div></div>
     <div class="admin-card">
-      ${list.map(t => `<div class="arow">
-        <div class="main"><b>${esc(t.title)}</b>
-          <small>${esc(catName(t.catId))} · ${esc(t.authorName)}${t.guest ? " (misafir)" : ""} · ${nfmt(t.replyCount)} yanıt · ${timeAgo(t.lastReplyAt)}</small></div>
-        <div class="acts">
-          <a class="btn sm ghost" href="index.html#/konu/${encodeURIComponent(t.id)}" target="_blank" rel="noopener">Aç</a>
-          <button class="btn sm danger" data-del-topic="${esc(t.id)}" data-title="${esc(t.title)}">Sil</button>
-        </div></div>`).join("") || `<p class="mini-empty">Konu yok.</p>`}
+      <div class="mod-filters">
+        <select id="modCat"><option value="">Tüm bölümler</option>${state.cats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select>
+        <select id="modStatus">
+          <option value="">Tüm durumlar</option>
+          <option value="pinned">Sabit</option>
+          <option value="locked">Kilitli</option>
+          <option value="normal">Normal</option>
+        </select>
+      </div>
+      <div id="modRows">${list.map(modRowHtml).join("") || `<p class="mini-empty">Konu yok.</p>`}</div>
     </div>`;
+
+  const search = document.getElementById("modSearch");
+  const catSel = document.getElementById("modCat");
+  const statusSel = document.getElementById("modStatus");
+  const applyFilter = () => {
+    const q = search.value.trim().toLowerCase();
+    const cat = catSel.value;
+    const st = statusSel.value;
+    document.querySelectorAll("#modRows .mod-row").forEach(row => {
+      let ok = !q || row.dataset.title.includes(q);
+      if (cat && row.dataset.cat !== cat) ok = false;
+      if (st && !row.dataset.flags.split(" ").includes(st)) ok = false;
+      row.hidden = !ok;
+    });
+  };
+  search.addEventListener("input", applyFilter);
+  catSel.addEventListener("change", applyFilter);
+  statusSel.addEventListener("change", applyFilter);
+
+  content().querySelectorAll("[data-pin]").forEach(b => {
+    b.onclick = async () => {
+      const on = b.dataset.on === "1";
+      b.disabled = true;
+      try { await backend.setTopicFlags(b.dataset.pin, { pinned: !on }); toast(on ? "Sabitleme kaldırıldı." : "Konu sabitlendi."); renderMod(); }
+      catch (e) { toast(e.message || "Güncellenemedi.", true); b.disabled = false; }
+    };
+  });
+  content().querySelectorAll("[data-lock]").forEach(b => {
+    b.onclick = async () => {
+      const on = b.dataset.on === "1";
+      b.disabled = true;
+      try { await backend.setTopicFlags(b.dataset.lock, { locked: !on }); toast(on ? "Konu kilidi açıldı." : "Konu kilitlendi."); renderMod(); }
+      catch (e) { toast(e.message || "Güncellenemedi.", true); b.disabled = false; }
+    };
+  });
   content().querySelectorAll("[data-del-topic]").forEach(b => {
     b.onclick = async () => {
       if (!confirm(`"${b.dataset.title}" konusu ve tüm yanıtları silinsin mi?`)) return;
@@ -347,7 +413,7 @@ function userRowHtml(u) {
       <option value="mod"${role === "mod" ? " selected" : ""}>Moderatör</option>
       <option value="admin"${role === "admin" ? " selected" : ""}>Yönetici</option>
     </select>`;
-  return `<div class="arow user-row" data-name="${esc((u.name || "").toLowerCase())}" data-uid="${esc(u.uid)}">
+  return `<div class="arow user-row" data-name="${esc((u.name || "").toLowerCase())}" data-uid="${esc(u.uid)}" data-role="${role}" data-guest="${u.guest ? "1" : "0"}" data-banned="${banned ? "1" : "0"}">
     ${avatar(u.name, u.avatar)}
     <div class="main">
       <b>${esc(u.name)}
@@ -360,7 +426,7 @@ function userRowHtml(u) {
       <small class="uid-small">${esc(u.uid)}</small>
     </div>
     <div class="acts">
-      <a class="btn sm ghost" href="index.html#/uye/${encodeURIComponent(u.uid)}" target="_blank" rel="noopener">Profil</a>
+      <a class="btn sm ghost" href="forum.html#/uye/${encodeURIComponent(u.uid)}" target="_blank" rel="noopener">Profil</a>
       ${roleSel}
       ${self ? "" : banned
         ? `<button class="btn sm" data-unban="${esc(u.uid)}">Banı kaldır</button>`
@@ -387,7 +453,17 @@ async function renderUsers() {
   content().innerHTML = `
     <div class="page-head">
       <div><h1>Üyeler</h1><div class="sub">${nfmt(state.users.length)} üye · ${nfmt(state.admins.length)} yönetici · ${nfmt(state.mods.length)} moderatör · ${nfmt(activeBans.length)} aktif ban</div></div>
-      <div class="search users-search"><input id="userSearch" placeholder="Ad veya UID ara..." autocomplete="off"></div>
+      <div class="users-tools">
+        <select id="userFilter">
+          <option value="">Tüm üyeler</option>
+          <option value="admin">Yöneticiler</option>
+          <option value="mod">Moderatörler</option>
+          <option value="member">Üyeler</option>
+          <option value="guest">Misafirler</option>
+          <option value="banned">Banlılar</option>
+        </select>
+        <div class="search users-search"><input id="userSearch" placeholder="Ad veya UID ara..." autocomplete="off"></div>
+      </div>
     </div>
     <div class="admin-card">
       <h2>Kullanıcılar</h2>
@@ -397,12 +473,20 @@ async function renderUsers() {
     ${state.mode === "demo" ? `<p class="mini-empty" style="text-align:left">Demo modunda roller yalnızca bu tarayıcıda saklanır. Demo yöneticisi <b>admin@demo.local</b> hesabıdır; diğer e-posta hesapları üye olarak başlar. Misafir hesaplara rol verilemez. Ban işlemleri demo modda da çalışır.</p>` : ""}`;
 
   const search = document.getElementById("userSearch");
-  search.addEventListener("input", () => {
+  const filterSel = document.getElementById("userFilter");
+  const applyUserFilter = () => {
     const q = search.value.trim().toLowerCase();
+    const f = filterSel.value;
     document.querySelectorAll("#userRows .user-row").forEach(row => {
-      row.hidden = !!q && !row.dataset.name.includes(q) && !row.dataset.uid.toLowerCase().includes(q);
+      let ok = !q || row.dataset.name.includes(q) || row.dataset.uid.toLowerCase().includes(q);
+      if (f === "banned") ok = ok && row.dataset.banned === "1";
+      else if (f === "guest") ok = ok && row.dataset.guest === "1";
+      else if (f) ok = ok && row.dataset.role === f && row.dataset.guest !== "1";
+      row.hidden = !ok;
     });
-  });
+  };
+  search.addEventListener("input", applyUserFilter);
+  filterSel.addEventListener("change", applyUserFilter);
 
   content().querySelectorAll("[data-ban]").forEach(b => {
     b.onclick = () => openBanDialog(state.users.find(u => u.uid === b.dataset.ban));
@@ -558,7 +642,7 @@ function renderPages() {
       ${state.pages.map(p => `<div class="arow">
         <div class="main"><b>${esc(p.title || p.id)}</b><small>/sayfa/${esc(p.id)}${p.updatedAt ? " · " + timeAgo(p.updatedAt) : ""}</small></div>
         <div class="acts">
-          <a class="btn sm ghost" href="index.html#/sayfa/${encodeURIComponent(p.id)}" target="_blank" rel="noopener">Aç</a>
+          <a class="btn sm ghost" href="forum.html#/sayfa/${encodeURIComponent(p.id)}" target="_blank" rel="noopener">Aç</a>
           <button class="btn sm" data-edit-page="${esc(p.id)}">Düzenle</button>
           <button class="btn sm danger" data-del-page="${esc(p.id)}">Sil</button>
         </div></div>`).join("") || `<p class="mini-empty">Sayfa yok. “Varsayılan içeriği oluştur” ile Teknoloji sayfasını ekleyebilirsin.</p>`}
@@ -643,26 +727,349 @@ function bindPageEditor() {
   };
 }
 
-/* ==================== site ayarları ==================== */
+/* ==================== haberler ==================== */
+const sanitizeHtml = html => window.DOMPurify
+  ? DOMPurify.sanitize(html, { USE_PROFILES: { html: true } })
+  : String(html || "").replace(/<script[\s\S]*?<\/script>/gi, "");
+
+function renderNews() {
+  const ed = state.newsEdit;
+  const cats = [...new Set([...state.cats.map(c => c.name), "Donanım", "Yazılım", "Oyun", "Rehber", "Duyuru"])].filter(Boolean);
+  content().innerHTML = `
+    <div class="page-head"><div><h1>Haberler</h1><div class="sub">Ana sayfada yalnızca yöneticilerin yayınladığı haberler görünür</div></div>
+      <button class="btn primary sm" id="newNewsBtn">+ Yeni haber</button></div>
+    <div class="admin-card">
+      <h2>Yayınlanan haberler</h2>
+      ${state.news.map(n => `<div class="arow">
+        <div class="main"><b>${esc(n.title)}</b><small>${n.category ? esc(n.category) + " · " : ""}${n.createdAt ? fullDate(n.createdAt) : ""}</small></div>
+        <div class="acts">
+          <a class="btn sm ghost" href="index.html#/haber/${encodeURIComponent(n.id)}" target="_blank" rel="noopener">Aç</a>
+          <button class="btn sm" data-edit-news="${esc(n.id)}">Düzenle</button>
+          <button class="btn sm danger" data-del-news="${esc(n.id)}">Sil</button>
+        </div></div>`).join("") || `<p class="mini-empty">Henüz haber yok. “+ Yeni haber” ile ilk haberi yaz.</p>`}
+    </div>
+    ${ed ? newsEditorHtml(ed) : ""}`;
+
+  content().querySelectorAll("[data-edit-news]").forEach(b => {
+    b.onclick = () => {
+      const n = state.news.find(x => x.id === b.dataset.editNews);
+      if (!n) return;
+      state.newsEdit = { isNew: false, id: n.id, title: n.title || "", category: n.category || "", cover: n.cover || "", excerpt: n.excerpt || "", body: n.body || "" };
+      renderNews();
+    };
+  });
+  content().querySelectorAll("[data-del-news]").forEach(b => {
+    b.onclick = async () => {
+      if (!confirm("Bu haber silinsin mi?")) return;
+      try {
+        await backend.deleteNews(b.dataset.delNews);
+        if (state.newsEdit && state.newsEdit.id === b.dataset.delNews && !state.newsEdit.isNew) state.newsEdit = null;
+        toast("Haber silindi.");
+        renderNews();
+      } catch (e) { toast(e.message || "Silinemedi.", true); }
+    };
+  });
+  document.getElementById("newNewsBtn").onclick = () => {
+    state.newsEdit = { isNew: true, id: "", title: "", category: "", cover: "", excerpt: "", body: "" };
+    renderNews();
+    const t = document.getElementById("nTitle");
+    if (t) t.focus();
+  };
+
+  if (ed) bindNewsEditor(cats);
+}
+
+function newsEditorHtml(ed) {
+  return `<div class="admin-card" id="newsEditor">
+    <h2>${ed.isNew ? "Yeni haber" : "Haberi düzenle"}</h2>
+    <div class="form">
+      <div class="form-grid">
+        <div class="field"><label>Başlık</label><input id="nTitle" value="${esc(ed.title)}" maxlength="140" placeholder="Haber başlığı"></div>
+        <div class="field"><label>Kategori</label><input id="nCat" value="${esc(ed.category)}" maxlength="30" list="newsCatList" placeholder="Donanım, Yazılım, Oyun...">
+          <datalist id="newsCatList"></datalist></div>
+      </div>
+      <div class="field"><label>Kapak görseli (URL, isteğe bağlı)</label><input id="nCover" value="${esc(ed.cover)}" placeholder="https://.../kapak.jpg"></div>
+      <div class="field"><label>Özet (boş bırakılırsa içerikten alınır)</label><textarea id="nExcerpt" maxlength="240" style="min-height:4rem">${esc(ed.excerpt)}</textarea></div>
+      <div class="field"><label>İçerik</label>
+        <div class="rte">
+          <div class="rte-tool" role="toolbar" aria-label="Metin biçimlendirme">
+            <button type="button" data-cmd="bold" title="Kalın"><b>B</b></button>
+            <button type="button" data-cmd="italic" title="İtalik"><i>I</i></button>
+            <button type="button" data-cmd="underline" title="Altı çizili"><u>U</u></button>
+            <span class="rte-sep"></span>
+            <button type="button" data-cmd="formatBlock" data-val="h2" title="Büyük başlık">H2</button>
+            <button type="button" data-cmd="formatBlock" data-val="h3" title="Küçük başlık">H3</button>
+            <button type="button" data-cmd="formatBlock" data-val="p" title="Paragraf">¶</button>
+            <span class="rte-sep"></span>
+            <button type="button" data-cmd="insertUnorderedList" title="Madde listesi">•</button>
+            <button type="button" data-cmd="insertOrderedList" title="Numaralı liste">1.</button>
+            <button type="button" data-cmd="formatBlock" data-val="blockquote" title="Alıntı">❝</button>
+            <span class="rte-sep"></span>
+            <button type="button" data-cmd="createLink" title="Bağlantı">🔗</button>
+            <button type="button" data-cmd="insertImage" title="Görsel">🖼</button>
+            <button type="button" data-cmd="removeFormat" title="Biçimi temizle">✕</button>
+            <span class="rte-sep"></span>
+            <button type="button" data-cmd="undo" title="Geri al">↶</button>
+            <button type="button" data-cmd="redo" title="Yinele">↷</button>
+          </div>
+          <div class="rte-body" id="nBody" contenteditable="true">${ed.body || "<p><br></p>"}</div>
+        </div>
+      </div>
+      <div class="page-tools">
+        <button class="btn primary" id="nSave">${ed.isNew ? "Yayınla" : "Kaydet"}</button>
+        <button class="btn ghost" id="nPreview">Önizle</button>
+        <button class="btn ghost" id="nCancel">Vazgeç</button>
+      </div>
+      <div class="page-preview" id="nPrev" hidden><div class="prose"></div></div>
+    </div>
+  </div>`;
+}
+
+function bindNewsEditor(cats) {
+  const ed = state.newsEdit;
+  const body = document.getElementById("nBody");
+  const list = document.getElementById("newsCatList");
+  if (list) list.innerHTML = cats.map(c => `<option value="${esc(c)}">`).join("");
+
+  document.querySelectorAll(".rte-tool [data-cmd]").forEach(b => {
+    b.onmousedown = e => e.preventDefault();
+    b.onclick = () => {
+      const cmd = b.dataset.cmd;
+      let val = b.dataset.val || null;
+      if (cmd === "createLink" || cmd === "insertImage") {
+        const url = prompt(cmd === "createLink" ? "Bağlantı adresi (https://...)" : "Görsel adresi (https://...)");
+        if (!url || !/^https?:\/\//i.test(url.trim())) return;
+        val = url.trim();
+      }
+      document.execCommand(cmd, false, val);
+      body.focus();
+    };
+  });
+
+  document.getElementById("nPreview").onclick = () => {
+    const box = document.getElementById("nPrev");
+    box.hidden = !box.hidden;
+    if (!box.hidden) box.querySelector(".prose").innerHTML = sanitizeHtml(body.innerHTML);
+  };
+  document.getElementById("nCancel").onclick = () => { state.newsEdit = null; renderNews(); };
+  document.getElementById("nSave").onclick = async () => {
+    const title = document.getElementById("nTitle").value.trim();
+    if (title.length < 3) return toast("Başlık en az 3 karakter olmalı.", true);
+    const html = sanitizeHtml(body.innerHTML);
+    if (!html.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim()) return toast("İçerik boş olamaz.", true);
+    const btn = document.getElementById("nSave");
+    btn.disabled = true;
+    try {
+      await backend.saveNews(ed.isNew ? null : ed.id, {
+        title,
+        category: document.getElementById("nCat").value.trim(),
+        cover: document.getElementById("nCover").value.trim(),
+        excerpt: document.getElementById("nExcerpt").value.trim(),
+        body: html,
+        authorName: (state.profile && state.profile.name) || state.user.name
+      });
+      state.newsEdit = null;
+      toast(ed.isNew ? "Haber yayınlandı." : "Haber güncellendi.");
+      renderNews();
+    } catch (e) {
+      toast(e.message || "Kaydedilemedi.", true);
+      btn.disabled = false;
+    }
+  };
+}
+
+/* ==================== site kurucu ==================== */
+function builderLinkRow(kind, l = {}) {
+  return `<div class="link-row" data-linkrow="${kind}">
+    <input data-lk="label" value="${esc(l.label || "")}" placeholder="Etiket" maxlength="40">
+    <input data-lk="href" value="${esc(l.href || "")}" placeholder="#/sayfa/teknoloji veya https://...">
+    <button type="button" class="btn sm danger" data-rmrow>Sil</button>
+  </div>`;
+}
+
+function readBuilderLinks(kind) {
+  return [...document.querySelectorAll(`[data-linkrow="${kind}"]`)].reduce((rows, row) => {
+    const label = (row.querySelector('[data-lk="label"]').value || "").trim();
+    const href = (row.querySelector('[data-lk="href"]').value || "").trim();
+    if (label && href) rows.push({ label, href });
+    return rows;
+  }, []);
+}
+
+function hexOr(v, fallback) {
+  return /^#[0-9a-f]{6}$/i.test(String(v || "")) ? String(v) : fallback;
+}
+
 async function renderSettings() {
   let cfg = {};
   try { cfg = await backend.getConfig(); } catch {}
+  const d = DA.defaults.site;
+  const c = { ...d, ...cfg };
+  const ann = { ...d.announcement, ...(cfg.announcement || {}) };
+  const promo = { ...d.promo, ...(cfg.promo || {}) };
+  const nav = (Array.isArray(cfg.navLinks) ? cfg.navLinks : d.navLinks).filter(x => x && x.label && x.href);
+  const newsNav = (Array.isArray(cfg.newsNavLinks) ? cfg.newsNavLinks : d.newsNavLinks).filter(x => x && x.label && x.href);
+  const foot = (Array.isArray(cfg.footerLinks) ? cfg.footerLinks : d.footerLinks).filter(x => x && x.label && x.href);
+  const on = v => v === false ? "" : " checked";
+
   content().innerHTML = `
-    <div class="page-head"><div><h1>Site ayarları</h1><div class="sub">Forumun adı ve açıklaması</div></div></div>
-    <div class="admin-card" style="max-width:42rem">
-      <div class="form">
-        <div class="field"><label>Site adı</label><input id="sTitle" value="${esc(cfg.title || DA.defaults.site.title)}" maxlength="30"></div>
-        <div class="field"><label>Açıklama</label><input id="sDesc" value="${esc(cfg.description || DA.defaults.site.description)}" maxlength="160"></div>
-        <div class="kv" style="display:block">Tema renkleri <code>style.css</code> içindeki <code>:root</code> değişkenlerinden ayarlanır (mor–siyah varsayılan).</div>
-        <div><button class="btn primary" id="sSave">Kaydet</button></div>
+    <div class="page-head"><div><h1>Site kurucu</h1><div class="sub">WordPress benzeri: kimlik, ana sayfa, menü, duyuru, tanıtım ve alt bilgiyi buradan düzenle</div></div>
+      <div class="quick"><a class="btn ghost sm" href="index.html" target="_blank" rel="noopener">Siteyi aç</a><button class="btn primary sm" data-save>Kaydet</button></div></div>
+
+    <div class="admin-card">
+      <h2>Kimlik ve tema</h2>
+      <div class="builder-grid">
+        <div class="field"><label>Site adı</label><input id="cTitle" value="${esc(c.title)}" maxlength="30"></div>
+        <div class="field"><label>Slogan (sekme başlığı)</label><input id="cTagline" value="${esc(c.tagline || "")}" maxlength="40" placeholder="Teknoloji Forumu"></div>
       </div>
-    </div>`;
-  document.getElementById("sSave").onclick = async () => {
-    const title = document.getElementById("sTitle").value.trim() || DA.defaults.site.title;
-    const description = document.getElementById("sDesc").value.trim();
-    try { await backend.saveConfig({ title, description }); toast("Ayarlar kaydedildi."); }
-    catch (e) { toast(e.message || "Kaydedilemedi.", true); }
+      <div class="field" style="margin-top:.85rem"><label>Açıklama (arama motoru)</label><textarea id="cDesc" maxlength="180" style="min-height:4rem">${esc(c.description || "")}</textarea></div>
+      <div class="builder-grid" style="margin-top:.85rem">
+        <div class="field"><label>Logo adresi</label><input id="cLogo" value="${esc(c.logo || "")}" placeholder="images/logo.png veya https://..."></div>
+        <div class="field"><label>Ana renk</label>
+          <div class="builder-color"><input type="color" id="cAccentPick" value="${hexOr(c.accent, d.accent)}"><input type="text" id="cAccent" value="${esc(hexOr(c.accent, d.accent))}" maxlength="7"></div></div>
+        <div class="field"><label>İkincil renk</label>
+          <div class="builder-color"><input type="color" id="cAccent2Pick" value="${hexOr(c.accent2, d.accent2)}"><input type="text" id="cAccent2" value="${esc(hexOr(c.accent2, d.accent2))}" maxlength="7"></div></div>
+      </div>
+    </div>
+
+    <div class="admin-card">
+      <h2>Ana sayfa</h2>
+      <div class="builder-grid">
+        <div class="field"><label>Karşılama başlığı</label><input id="cHeroTitle" value="${esc(c.heroTitle || "")}" maxlength="60" placeholder="${esc(d.title)} Forum"></div>
+        <div class="field"><label>Karşılama metni</label><input id="cHeroText" value="${esc(c.heroText || "")}" maxlength="160"></div>
+        <div class="field"><label>Birincil buton</label><input id="cHeroBtn1" value="${esc(c.heroBtn1 || "")}" maxlength="30"></div>
+        <div class="field"><label>İkincil buton metni</label><input id="cHeroBtn2" value="${esc(c.heroBtn2 || "")}" maxlength="30"></div>
+        <div class="field"><label>İkincil buton bağlantısı</label><input id="cHeroBtn2Href" value="${esc(c.heroBtn2Href || "")}" placeholder="#/sayfa/teknoloji"></div>
+      </div>
+      <div style="margin-top:.8rem">
+        <label class="checkline"><input type="checkbox" id="cShowStats"${on(c.showStats)}> İstatistikleri göster (konu, mesaj, bölüm, üye)</label>
+        <label class="checkline"><input type="checkbox" id="cShowCats"${on(c.showCategories)}> Bölümler listesini göster</label>
+        <label class="checkline"><input type="checkbox" id="cShowLatest"${on(c.showLatest)}> Son konular listesini göster</label>
+      </div>
+    </div>
+
+    <div class="admin-card">
+      <h2>Duyuru şeridi</h2>
+      <label class="checkline"><input type="checkbox" id="cAnnOn"${ann.enabled ? " checked" : ""}> Duyuruyu ana sayfada göster</label>
+      <div class="field" style="margin-top:.6rem"><label>Duyuru metni</label><textarea id="cAnnText" maxlength="220" style="min-height:4rem">${esc(ann.text || "")}</textarea></div>
+    </div>
+
+    <div class="admin-card">
+      <h2>Kurallar sayfası</h2>
+      <p class="builder-sub">Boş bırakırsan sitenin yerleşik kural metni gösterilir. Yazarsan bu metin kullanılır (satır araları ve bağlantılar korunur).</p>
+      <div class="field"><label>Başlık</label><input id="cRulesTitle" value="${esc(c.rulesTitle || "")}" maxlength="50" placeholder="Forum kuralları"></div>
+      <div class="field" style="margin-top:.7rem"><label>Kural metni</label><textarea id="cRulesText" maxlength="8000" style="min-height:8rem">${esc(c.rulesText || "")}</textarea></div>
+    </div>
+
+    <div class="admin-card">
+      <h2>Haber sayfası</h2>
+      <div class="field"><label>Haber listesi başlığı</label><input id="cNewsHeading" value="${esc(c.newsHeading || "")}" maxlength="40" placeholder="Son haberler"></div>
+      <p class="builder-sub" style="margin:.8rem 0 .5rem">Haber sayfası üst menüsü. <code>#/...</code> bağlantıları foruma yönlenir.</p>
+      <div id="newsvBox">${newsNav.map(l => builderLinkRow("newsv", l)).join("")}</div>
+      <button type="button" class="btn sm ghost" id="newsvAdd">+ Bağlantı ekle</button>
+    </div>
+
+    <div class="admin-card">
+      <h2>Üst menü</h2>
+      <p class="builder-sub">Site içi bağlantı: <code>#/sayfa/teknoloji</code> · dış bağlantı: <code>https://...</code> · dosya: <code>donanimavcisi.apk</code></p>
+      <div id="navBox">${nav.map(l => builderLinkRow("nav", l)).join("")}</div>
+      <button type="button" class="btn sm ghost" id="navAdd">+ Bağlantı ekle</button>
+    </div>
+
+    <div class="admin-card">
+      <h2>Android tanıtımı</h2>
+      <label class="checkline"><input type="checkbox" id="cPromoOn"${promo.enabled !== false ? " checked" : ""}> Tanıtım kartını göster</label>
+      <div class="builder-grid" style="margin-top:.6rem">
+        <div class="field"><label>Başlık</label><input id="cPromoTitle" value="${esc(promo.title || "")}" maxlength="60"></div>
+        <div class="field"><label>Metin</label><input id="cPromoText" value="${esc(promo.text || "")}" maxlength="140"></div>
+        <div class="field"><label>Buton etiketi</label><input id="cPromoLabel" value="${esc(promo.label || "")}" maxlength="30"></div>
+        <div class="field"><label>Buton bağlantısı</label><input id="cPromoUrl" value="${esc(promo.url || "")}" placeholder="donanimavcisi.apk veya https://..."></div>
+      </div>
+    </div>
+
+    <div class="admin-card">
+      <h2>Alt bilgi</h2>
+      <div class="field"><label>Alt bilgi metni</label><input id="cFootText" value="${esc(c.footerText || "")}" maxlength="120"></div>
+      <p class="builder-sub" style="margin-top:.8rem">Alt bilgi bağlantıları</p>
+      <div id="footBox">${foot.map(l => builderLinkRow("foot", l)).join("")}</div>
+      <button type="button" class="btn sm ghost" id="footAdd">+ Bağlantı ekle</button>
+    </div>
+
+    <div class="admin-card">
+      <h2>Özel CSS</h2>
+      <p class="builder-sub">Gelişmiş: siteye ek stil. Renkler için yukarıdaki renk seçicileri yeterli.</p>
+      <div class="field"><textarea id="cCss" spellcheck="false" style="min-height:9rem;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.8rem" placeholder=".hero{...}">${esc(c.customCss || "")}</textarea></div>
+    </div>
+
+    <div class="quick"><button class="btn primary" data-save>Kaydet</button></div>`;
+
+  const bindColor = (pickId, textId) => {
+    const pick = document.getElementById(pickId), text = document.getElementById(textId);
+    pick.oninput = () => { text.value = pick.value; };
+    text.oninput = () => { const v = text.value.trim(); if (/^#[0-9a-f]{6}$/i.test(v)) pick.value = v; };
   };
+  bindColor("cAccentPick", "cAccent");
+  bindColor("cAccent2Pick", "cAccent2");
+
+  ["nav", "foot", "newsv"].forEach(kind => {
+    const box = document.getElementById(kind + "Box");
+    const add = document.getElementById(kind + "Add");
+    const wire = () => box.querySelectorAll("[data-rmrow]").forEach(b => { b.onclick = () => b.closest(".link-row").remove(); });
+    add.onclick = () => { box.insertAdjacentHTML("beforeend", builderLinkRow(kind)); wire(); };
+    wire();
+  });
+
+  const val = id => {
+    const el = document.getElementById(id);
+    if (!el) return "";
+    return el.type === "checkbox" ? el.checked : el.value;
+  };
+
+  content().querySelectorAll("[data-save]").forEach(btn => {
+    btn.onclick = async () => {
+      const data = {
+        title: String(val("cTitle")).trim() || d.title,
+        tagline: String(val("cTagline")).trim(),
+        description: String(val("cDesc")).trim(),
+        logo: imgSrc(String(val("cLogo")).trim()) || d.logo,
+        accent: hexOr(String(val("cAccent")).trim(), d.accent),
+        accent2: hexOr(String(val("cAccent2")).trim(), d.accent2),
+        heroTitle: String(val("cHeroTitle")).trim(),
+        heroText: String(val("cHeroText")).trim(),
+        heroBtn1: String(val("cHeroBtn1")).trim() || d.heroBtn1,
+        heroBtn2: String(val("cHeroBtn2")).trim(),
+        heroBtn2Href: String(val("cHeroBtn2Href")).trim(),
+        showStats: !!val("cShowStats"),
+        showCategories: !!val("cShowCats"),
+        showLatest: !!val("cShowLatest"),
+        navLinks: readBuilderLinks("nav"),
+        newsHeading: String(val("cNewsHeading")).trim(),
+        newsNavLinks: readBuilderLinks("newsv"),
+        announcement: { enabled: !!val("cAnnOn"), text: String(val("cAnnText")).trim() },
+        rulesTitle: String(val("cRulesTitle")).trim(),
+        rulesText: String(val("cRulesText")).trim(),
+        promo: {
+          enabled: !!val("cPromoOn"),
+          title: String(val("cPromoTitle")).trim(),
+          text: String(val("cPromoText")).trim(),
+          label: String(val("cPromoLabel")).trim(),
+          url: String(val("cPromoUrl")).trim()
+        },
+        footerText: String(val("cFootText")).trim(),
+        footerLinks: readBuilderLinks("foot"),
+        customCss: String(val("cCss"))
+      };
+      content().querySelectorAll("[data-save]").forEach(b => { b.disabled = true; });
+      try {
+        await backend.saveConfig(data);
+        toast("Site ayarları kaydedildi.");
+        renderSettings();
+      } catch (e) {
+        toast(e.message || "Kaydedilemedi.", true);
+        content().querySelectorAll("[data-save]").forEach(b => { b.disabled = false; });
+      }
+    };
+  });
 }
 
 /* ==================== içe aktarma ==================== */
@@ -704,7 +1111,7 @@ async function runImport() {
         const r = await fetch("posts/" + p.slug + ".md", { cache: "no-store" });
         if (!r.ok) throw new Error("Markdown bulunamadı");
         const md = await r.text();
-        await backend.createTopic({ catId: cat.id, title: p.title, body: md });
+        await backend.createTopic({ catId: cat.id, title: p.title, body: md, format: "markdown" });
         titles.add(p.title);
         made++;
         write("✓ Aktarıldı: " + p.title);

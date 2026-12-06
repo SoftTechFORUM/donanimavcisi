@@ -2,6 +2,15 @@
 /* DonanımAvcısı — forum ön yüzü */
 const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, httpUrl, imgSrc } = DA.helpers;
 
+// Markdown kapalı: düz metin + satır araları + otomatik tıklanabilir bağlantılar
+const plainToHtml = src => esc(String(src || ""))
+  .replace(/https?:\/\/[^\s<]+/g, m => {
+    const trail = (m.match(/[.,;:!?)]+$/) || [""])[0];
+    const url = trail ? m.slice(0, -trail.length) : m;
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${trail}`;
+  })
+  .replace(/\r?\n/g, "<br>");
+
 // Uzun basma / sağ tık menüsü uygulamadan dışarı çıkış yolu açıyordu; form alanları hariç engelle
 document.addEventListener("contextmenu", (e) => {
   if (e.target.closest("input, textarea, [contenteditable='true']")) return;
@@ -9,6 +18,113 @@ document.addEventListener("contextmenu", (e) => {
 });
 document.addEventListener("dragstart", (e) => {
   if (e.target.closest("a, img")) e.preventDefault();
+});
+
+/* ==================== metin seçme / kopyalama (mobil) ==================== */
+// Mobilde tarayıcının kendi metin seçimi Google araması açıyor; onun yerine
+// uzun basınca metni vurgulayıp uygulama içi kopyalama çubuğu gösterilir.
+const selBarEl = document.getElementById("selBar");
+const selBarLabel = document.getElementById("selBarLabel");
+let selPressure = null, selTimer = null, selEl = null;
+
+function isCoarsePointer() {
+  return !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+}
+
+function cancelSelPressure() {
+  if (selTimer) { clearTimeout(selTimer); selTimer = null; }
+  selPressure = null;
+}
+
+function clearSelHighlight() {
+  document.querySelectorAll(".sel-hl").forEach(x => x.classList.remove("sel-hl"));
+  selEl = null;
+  if (selBarEl) selBarEl.hidden = true;
+}
+
+function textBlockFromPoint(x, y) {
+  let node = null;
+  if (document.caretRangeFromPoint) {
+    const r = document.caretRangeFromPoint(x, y);
+    node = r && r.startContainer;
+  } else if (document.caretPositionFromPoint) {
+    const p = document.caretPositionFromPoint(x, y);
+    node = p && p.offsetNode;
+  }
+  const el = node ? (node.nodeType === 3 ? node.parentElement : node) : null;
+  return el ? el.closest("p, li, h1, h2, h3, h4, blockquote, pre, td, .topic-main b, .cat-main b, .msg-side b, .member-main b, .member-bio, .profile-bio, .sig") : null;
+}
+
+function markSelection(block) {
+  document.querySelectorAll(".sel-hl").forEach(x => x.classList.remove("sel-hl"));
+  block.classList.add("sel-hl");
+  selEl = block;
+  if (selBarEl) {
+    selBarEl.hidden = false;
+    if (selBarLabel) selBarLabel.textContent = "Metin seçildi";
+  }
+}
+
+function legacyCopy(text, done) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    ta.remove();
+    ok ? done() : toast("Kopyalanamadı.", true);
+  } catch { toast("Kopyalanamadı.", true); }
+}
+
+function copySelText() {
+  const text = (selEl ? selEl.innerText : "").trim();
+  if (!text) return;
+  const done = () => { toast("Kopyalandı."); clearSelHighlight(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => legacyCopy(text, done));
+  } else legacyCopy(text, done);
+}
+
+document.addEventListener("touchstart", ev => {
+  if (ev.touches.length !== 1) { cancelSelPressure(); return; }
+  if (selBarEl && !selBarEl.hidden && !ev.target.closest("#selBar") && !ev.target.closest(".sel-hl")) clearSelHighlight();
+  if (!isCoarsePointer()) return;
+  if (ev.target.closest("a, button, input, textarea, select, label, [data-act], [data-sel]")) return;
+  const t = ev.touches[0];
+  selPressure = { x: t.clientX, y: t.clientY };
+  if (selTimer) clearTimeout(selTimer);
+  selTimer = setTimeout(() => {
+    selTimer = null;
+    if (!selPressure) return;
+    const block = textBlockFromPoint(selPressure.x, selPressure.y);
+    if (!block || block.closest("#modal")) return;
+    markSelection(block);
+    if (navigator.vibrate) { try { navigator.vibrate(10); } catch {} }
+  }, 450);
+}, { passive: true });
+
+document.addEventListener("touchmove", ev => {
+  if (!selPressure) return;
+  const t = ev.touches[0]; if (!t) return;
+  if (Math.abs(t.clientX - selPressure.x) > 10 || Math.abs(t.clientY - selPressure.y) > 10) cancelSelPressure();
+}, { passive: true });
+
+document.addEventListener("touchend", () => { if (selTimer) cancelSelPressure(); });
+document.addEventListener("touchcancel", cancelSelPressure);
+addEventListener("scroll", () => { if (selEl) clearSelHighlight(); }, { passive: true });
+
+document.addEventListener("click", ev => {
+  const b = ev.target.closest("[data-sel]");
+  if (!b) return;
+  ev.preventDefault();
+  const act = b.dataset.sel;
+  if (act === "copy") copySelText();
+  else if (act === "all" && selEl) {
+    const scope = selEl.closest("article, .page-card, .member-card") || selEl;
+    markSelection(scope.querySelector(".prose") || selEl);
+    if (selBarLabel) selBarLabel.textContent = "Tüm yazı seçildi";
+  } else if (act === "close") clearSelHighlight();
 });
 
 const app = document.getElementById("app");
@@ -29,6 +145,7 @@ const state = {
   mods: [],
   mode: "demo",
   initError: "",
+  dataError: "",
   configIncomplete: false,
   cats: [],
   topics: [],
@@ -40,7 +157,7 @@ const state = {
   authTab: "login",
   authErr: "",
   pendingNew: null,
-  draft: { title: "", body: "", catId: "", reply: "", replyTopic: "" }
+  draft: { title: "", body: "", catId: "", fileName: "", fileUrl: "", reply: "", replyTopic: "" }
 };
 let ready = false;
 let currentView = { name: "home" };
@@ -50,7 +167,8 @@ let toastTimer = null;
 
 /* ==================== yardımcılar ==================== */
 const catName = id => (state.cats.find(c => c.id === id) || {}).name || "Bilinmeyen bölüm";
-const topicsByCat = id => state.topics.filter(t => t.catId === id);
+const sortTopics = list => [...list].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastReplyAt || 0) - (a.lastReplyAt || 0));
+const topicsByCat = id => sortTopics(state.topics.filter(t => t.catId === id));
 const sumReplies = list => list.reduce((a, t) => a + (t.replyCount || 0), 0);
 const totalReplies = () => sumReplies(state.topics);
 const banActive = b => !!b && (!b.until || Number(b.until) > Date.now());
@@ -93,7 +211,7 @@ const msgSide = (uid, name, guest, date, fallbackName) => {
 };
 const sigHtml = uid => {
   const p = profileOf(uid) || {};
-  return p.signature ? `<div class="sig">${mdToHtml(p.signature)}</div>` : "";
+  return p.signature ? `<div class="sig">${plainToHtml(p.signature)}</div>` : "";
 };
 const emptyBox = text => `<p class="empty">${esc(text)}</p>`;
 const notFound = msg => `<div class="page-card"><p class="empty">${esc(msg)} <a href="#/" style="color:var(--link)">Ana sayfaya dön</a></p></div>`;
@@ -116,38 +234,103 @@ async function ensureProfiles(uids) {
     const map = await backend.getProfiles(missing);
     Object.assign(state.profiles, map || {});
     if (state.user && state.profile) state.profiles[state.user.uid] = state.profile;
+    syncDataError();
     return true;
-  } catch { return false; }
+  } catch { syncDataError(); return false; }
+}
+
+function siteHref(v) {
+  let s = String(v || "").trim().replace(/^\.\//, "");
+  if (!s) return "";
+  if (s.startsWith("#/")) return s;
+  if (httpUrl(s)) return s;
+  if (/^[a-z0-9._/-]+\.(html?|apk|zip|rar|7z|pdf)(#\S*)?$/i.test(s) && !s.startsWith("/")) return s;
+  return "";
+}
+
+function navItems() {
+  const arr = Array.isArray(SITE.navLinks) ? SITE.navLinks : DA.defaults.site.navLinks;
+  const list = arr
+    .map(x => ({ label: String((x && x.label) || "").trim(), href: siteHref(x && x.href) }))
+    .filter(x => x.label && x.href);
+  return list.length ? list : DA.defaults.site.navLinks;
+}
+
+function footItems() {
+  const arr = Array.isArray(SITE.footerLinks) ? SITE.footerLinks : DA.defaults.site.footerLinks;
+  return arr
+    .map(x => ({ label: String((x && x.label) || "").trim(), href: siteHref(x && x.href) }))
+    .filter(x => x.label && x.href);
+}
+
+function applyTheme() {
+  const root = document.documentElement;
+  const hex = (v, d) => /^#[0-9a-f]{6}$/i.test(String(v || "")) ? String(v) : d;
+  const a = hex(SITE.accent, "#a855f7");
+  const b = hex(SITE.accent2, "#d946ef");
+  root.style.setProperty("--accent", a);
+  root.style.setProperty("--accent2", b);
+  root.style.setProperty("--accent-soft", a + "22");
+  root.style.setProperty("--link", b);
+  root.style.setProperty("--grad", `linear-gradient(135deg,${a},${b})`);
+}
+
+function applyCustomCss() {
+  const css = String(SITE.customCss || "").trim();
+  let el = document.getElementById("siteCustomCss");
+  if (!css) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement("style"); el.id = "siteCustomCss"; document.head.appendChild(el); }
+  el.textContent = css;
+}
+
+function renderNav() {
+  const nav = document.getElementById("nav");
+  if (!nav) return;
+  nav.innerHTML = navItems().map(l => `<a href="${esc(l.href)}"${l.href.startsWith("http") ? ' target="_blank" rel="noopener"' : ""}>${esc(l.label)}</a>`).join("");
+  markNavActive();
+}
+
+function markNavActive() {
+  const hash = location.hash || "#/";
+  document.querySelectorAll("#nav a").forEach(a => {
+    const h = a.getAttribute("href") || "";
+    a.classList.toggle("on", h === hash || (h.startsWith("#/") && h !== "#/" && hash.startsWith(h + "/")));
+  });
 }
 
 function applySite() {
-  document.title = SITE.title + " — Teknoloji Forumu";
+  document.title = SITE.title + (SITE.tagline ? " — " + SITE.tagline : "");
+  applyTheme();
+  applyCustomCss();
+  renderNav();
   const brand = document.querySelector(".brand");
   if (brand) {
-    const logo = '<img class="brand-logo" src="images/logo.png" alt="">';
-    const words = String(SITE.title).trim().split(" ");
+    const logo = imgSrc(SITE.logo) || "images/logo.png";
+    const logoHtml = `<img class="brand-logo" src="${esc(logo)}" alt="" onerror="this.onerror=null;this.src='images/logo.png'">`;
+    const words = String(SITE.title).trim().split(/\s+/).filter(Boolean);
     if (words.length > 1) {
       const last = words.pop();
-      brand.innerHTML = logo + esc(words.join(" ")) + ' <span>' + esc(last) + "</span>";
+      brand.innerHTML = logoHtml + esc(words.join(" ")) + ' <span>' + esc(last) + "</span>";
     } else {
-      brand.innerHTML = logo + esc(SITE.title);
+      brand.innerHTML = logoHtml + esc(SITE.title);
     }
   }
   const meta = document.querySelector('meta[name="description"]');
   if (meta && SITE.description) meta.content = SITE.description;
+  renderBanners();
   renderFoot();
 }
 
 function renderFoot() {
   const foot = document.getElementById("foot");
   if (!foot) return;
+  const links = footItems();
   foot.innerHTML = `<div class="row">
-    <span><b>${esc(SITE.title)}</b> — herkesin paylaştığı teknoloji topluluğu</span>
+    <span><b>${esc(SITE.title)}</b> — ${esc(SITE.footerText || "")}</span>
     <span class="grow"></span>
-    <a href="#/uyeler">Üyeler</a>
+    ${links.map(l => `<a href="${esc(l.href)}"${l.href.startsWith("http") ? ' target="_blank" rel="noopener"' : ""}>${esc(l.label)}</a>`).join("")}
     ${state.user ? `<a href="#/ayarlar">Hesabım</a>` : ""}
-    ${state.isAdmin ? `<a href="admin.html">Yönetim paneli</a>` : `<a href="admin.html">Yönetim</a>`}
-    <a href="donanimavcisi.apk" download>Android uygulaması</a>
+    ${state.isAdmin ? `<a href="admin.html">Yönetim paneli</a>` : ""}
     <span>© ${new Date().getFullYear()}</span>
   </div>`;
 }
@@ -177,7 +360,11 @@ async function boot() {
   state.configIncomplete = !!backend.configIncomplete;
   renderBanners();
 
-  backend.watchConfig(c => { Object.assign(SITE, c || {}); applySite(); });
+  backend.watchConfig(c => {
+    Object.assign(SITE, c || {});
+    applySite();
+    if (ready && (currentView.name === "home" || currentView.name === "rules")) renderCurrent();
+  });
   backend.watchCategories(list => { state.cats = list || []; refresh("cats"); });
   backend.watchTopics(list => {
     state.topics = list || [];
@@ -190,7 +377,8 @@ async function boot() {
       state.memberCount = (list || []).length;
       if (ready && currentView.name === "home") renderHome();
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(syncDataError);
 
   backend.onAuth(async u => {
     state.user = u;
@@ -227,6 +415,7 @@ async function boot() {
 /* ==================== yönlendirme ==================== */
 function route(scroll) {
   if (!ready) return;
+  clearSelHighlight();
   const hash = location.hash.replace(/^#\/?/, "");
   const parts = hash.split("/").map(p => { try { return decodeURIComponent(p); } catch { return p; } });
   const seg = parts[0] || "";
@@ -239,20 +428,23 @@ function route(scroll) {
 
   if (scroll) window.scrollTo(0, 0);
   document.querySelectorAll("#nav a").forEach(a => a.classList.remove("on"));
+  markNavActive();
 
   if (!seg) { currentView = { name: "home" }; return renderHome(); }
   if (seg === "kategori") { currentView = { name: "category", id: parts[1] }; return renderCategory(parts[1]); }
   if (seg === "konu") { currentView = { name: "topic", id: parts[1] }; return renderTopic(parts[1]); }
   if (seg === "yeni") { currentView = { name: "new", catId: parts[1] || "" }; return renderNew(parts[1] || ""); }
   if (seg === "uyeler") {
-    document.querySelector('#nav a[data-nav="uyeler"]')?.classList.add("on");
     currentView = { name: "members" };
     return renderMembers();
   }
   if (seg === "uye") { currentView = { name: "profile", uid: parts[1] || "" }; return renderProfile(parts[1] || ""); }
   if (seg === "ayarlar") { currentView = { name: "settings" }; return renderSettings(); }
+  if (seg === "kurallar") {
+    currentView = { name: "rules" };
+    return renderRules();
+  }
   if (seg === "sayfa") {
-    document.querySelector('#nav a[data-nav="teknoloji"]')?.classList.add("on");
     currentView = { name: "page", slug: parts[1] || "teknoloji" };
     return renderPageView(parts[1] || "teknoloji");
   }
@@ -283,6 +475,7 @@ function renderCurrent() {
     case "members": return renderMembers();
     case "profile": return renderProfile(currentView.uid);
     case "settings": return renderSettings();
+    case "rules": return renderRules();
     case "page": return renderPageView(currentView.slug);
     case "search": return renderSearch(currentView.term);
     default: return renderHome();
@@ -295,7 +488,7 @@ const topicRow = t => {
   const name = p.name || t.authorName;
   return `<a class="topic-row" href="#/konu/${encodeURIComponent(t.id)}">
     ${avatar(name, p.avatar)}
-    <span class="topic-main"><b>${esc(t.title)}</b><small>${esc(catName(t.catId))} · ${esc(name)} · ${timeAgo(t.createdAt)}</small></span>
+    <span class="topic-main"><b>${t.pinned ? '<span class="badge pin">Sabit</span> ' : ""}${t.locked ? '<span class="badge lock">Kilitli</span> ' : ""}${esc(t.title)}</b><small>${esc(catName(t.catId))} · ${esc(name)} · ${timeAgo(t.createdAt)}</small></span>
     <span class="topic-stats"><span class="n"><b>${nfmt(t.replyCount)}</b>yanıt</span><span class="when">${timeAgo(t.lastReplyAt)}</span></span>
   </a>`;
 };
@@ -321,14 +514,63 @@ function banBanner() {
   </div></div>`;
 }
 
+function dataErrorBanner() {
+  if (!state.dataError) return "";
+  const hint = state.isAdmin
+    ? "Firebase Console → Firestore → Rules bölümüne <code>firebase-rules.txt</code> içeriğini yapıştırıp Publish et, sonra sayfayı yenile."
+    : "Site yöneticisinin Firestore güvenlik kurallarını güncellemesi gerekiyor.";
+  return `<div class="demo-banner err-banner"><span>⚠</span><div><b>Veri izni hatası:</b> ${esc(state.dataError)}. ${hint}</div></div>`;
+}
+
+function syncDataError() {
+  const err = backend && backend.getDataError ? backend.getDataError() : "";
+  if (err && err !== state.dataError) { state.dataError = err; renderBanners(); }
+}
+
+function siteAnnouncement() {
+  const ann = SITE.announcement || {};
+  const text = String(ann.text || "").trim();
+  if (!ann.enabled || !text) return "";
+  let closed = "";
+  try { closed = localStorage.getItem("da.annClosed") || ""; } catch {}
+  if (closed === text) return "";
+  return `<div class="demo-banner ann-banner"><span>📢</span><div>${plainToHtml(text)}</div><button type="button" class="btn ghost sm" data-act="dismiss-ann">Kapat</button></div>`;
+}
+
 function renderBanners() {
   if (!banners) return;
-  banners.innerHTML = demoBanner() + banBanner();
+  banners.innerHTML = siteAnnouncement() + dataErrorBanner() + demoBanner() + banBanner();
+}
+
+function androidPromo() {
+  const p = SITE.promo || {};
+  if (p.enabled === false) return "";
+  let off = false;
+  try { off = localStorage.getItem("da.androidPromo") === "1"; } catch {}
+  if (off) return "";
+  const url = siteHref(p.url) || "";
+  if (!url) return "";
+  return `<section class="app-promo">
+    <img src="images/icon-192.png" alt="${esc(SITE.title)} uygulama ikonu">
+    <div class="app-promo-txt"><b>${esc(p.title || "")}</b><p>${esc(p.text || "")}</p></div>
+    <div class="app-promo-acts">
+      <a class="btn primary" href="${esc(url)}"${url.startsWith("http") ? ' target="_blank" rel="noopener"' : " download"}>${esc(p.label || "İndir")}</a>
+      <button class="btn ghost sm" data-act="dismiss-app" aria-label="Tanıtımı kapat">Kapat</button>
+    </div>
+  </section>`;
+}
+
+function heroTitleHtml() {
+  const custom = String(SITE.heroTitle || "").trim();
+  const words = (custom || SITE.title + " Forum").split(/\s+/).filter(Boolean);
+  const last = words.pop() || "";
+  return words.length ? esc(words.join(" ")) + " <span>" + esc(last) + "</span>" : esc(last);
 }
 
 function renderHome() {
   const cats = state.cats;
-  const latest = state.topics.slice(0, 8);
+  const latest = sortTopics(state.topics).slice(0, 8);
+  const gameCat = cats.find(c => c.id === "oyun" || /oyun/i.test(c.name));
   const catCards = cats.map(c => {
     const ts = topicsByCat(c.id);
     const last = ts[0];
@@ -340,31 +582,38 @@ function renderHome() {
     </a>`;
   }).join("");
 
-  app.innerHTML = `
-  <section class="hero">
-    <div class="hero-txt">
-      <h1>${esc(SITE.title)} <span>Forum</span></h1>
-      <p>${esc(SITE.description)} Giriş yap ya da misafir olarak katıl; herkes konu açabilir.</p>
-      <div class="hero-actions">
-        <button class="btn primary" data-act="new-topic">+ Konu aç</button>
-        <a class="btn ghost" href="#/sayfa/teknoloji">Teknoloji sayfası</a>
-      </div>
-    </div>
-    <div class="hero-stats">
+  const btn2Href = siteHref(SITE.heroBtn2Href);
+  const btn2 = String(SITE.heroBtn2 || "").trim() && btn2Href
+    ? `<a class="btn ghost" href="${esc(btn2Href)}"${btn2Href.startsWith("http") ? ' target="_blank" rel="noopener"' : ""}>${esc(SITE.heroBtn2)}</a>` : "";
+  const stats = SITE.showStats === false ? "" : `<div class="hero-stats">
       <div><b>${nfmt(state.topics.length)}</b><span>konu</span></div>
       <div><b>${nfmt(totalReplies())}</b><span>mesaj</span></div>
       <div><b>${nfmt(cats.length)}</b><span>bölüm</span></div>
       <div><b>${nfmt(state.memberCount)}</b><span>üye</span></div>
+    </div>`;
+
+  app.innerHTML = `
+  <section class="hero">
+    <div class="hero-txt">
+      <h1>${heroTitleHtml()}</h1>
+      <p>${esc(SITE.heroText || "")}</p>
+      <div class="hero-actions">
+        <button class="btn primary" data-act="new-topic">${esc(SITE.heroBtn1 || "+ Konu aç")}</button>
+        ${gameCat ? `<button class="btn ghost" data-act="new-topic-cat" data-cat="${esc(gameCat.id)}">Oyun paylaş</button>` : ""}
+        ${btn2}
+      </div>
     </div>
+    ${stats}
   </section>
-  <section class="block">
+  ${androidPromo()}
+  ${SITE.showCategories === false ? "" : `<section class="block">
     <div class="block-head"><h2>Bölümler</h2><span style="font-size:.78rem;color:var(--muted)">${nfmt(cats.length)} bölüm</span></div>
     ${catCards || emptyBox("Henüz bölüm yok. Yönetici panelinden bölüm ekleyin.")}
-  </section>
-  <section class="block">
+  </section>`}
+  ${SITE.showLatest === false ? "" : `<section class="block">
     <div class="block-head"><h2>Son konular</h2><a href="#/" data-act="reload">Yenile</a></div>
     ${latest.map(topicRow).join("") || emptyBox("Henüz konu yok. İlk konuyu sen aç!")}
-  </section>`;
+  </section>`}`;
   renderFoot();
 }
 
@@ -410,15 +659,19 @@ async function renderTopic(id, reuse = false) {
 
   app.innerHTML = `${crumbs([`<a href="#/kategori/${encodeURIComponent(t.catId)}">${esc(catName(t.catId))}</a>`, esc(t.title)])}
   <div class="page-head">
-    <div><h1 style="font-size:1.35rem">${esc(t.title)}</h1>
+    <div><h1 style="font-size:1.35rem">${t.pinned ? '<span class="badge pin">Sabit</span> ' : ""}${t.locked ? '<span class="badge lock">Kilitli</span> ' : ""}${esc(t.title)}</h1>
       <div class="sub">${authorLink(t.authorUid, (profileOf(t.authorUid) || {}).name || t.authorName)} · ${timeAgo(t.createdAt)} · <span id="replyCount">${nfmt(t.replyCount)}</span> yanıt</div></div>
-    ${canModerate() ? `<button class="btn danger sm" data-act="del-topic" data-id="${esc(t.id)}">Konuyu sil</button>` : ""}
+    ${canModerate() ? `<div class="hero-actions">
+      <button class="btn sm" data-act="pin-topic" data-id="${esc(t.id)}" data-on="${t.pinned ? "1" : ""}">${t.pinned ? "Sabitlemeyi kaldır" : "Sabitle"}</button>
+      <button class="btn sm" data-act="lock-topic" data-id="${esc(t.id)}" data-on="${t.locked ? "1" : ""}">${t.locked ? "Kilidi aç" : "Kilitle"}</button>
+      <button class="btn danger sm" data-act="del-topic" data-id="${esc(t.id)}">Konuyu sil</button>
+    </div>` : ""}
   </div>
   <article class="msg">
     ${msgSide(t.authorUid, t.authorName, t.guest, t.createdAt)}
     <div class="msg-body">
       <div class="msg-meta"><span>${fullDate(t.createdAt)}</span><span class="floor">#1</span></div>
-      <div class="prose">${mdToHtml(t.body)}</div>
+      <div class="prose">${t.format === "plain" ? plainToHtml(t.body) : mdToHtml(t.body)}</div>
       ${sigHtml(t.authorUid)}
     </div>
   </article>
@@ -441,7 +694,7 @@ function repliesHtml() {
           <span class="floor" style="margin-left:.6rem">#${i + 2}</span>
         </span>
       </div>
-      <div class="prose">${mdToHtml(r.body)}</div>
+      <div class="prose">${r.format === "plain" ? plainToHtml(r.body) : mdToHtml(r.body)}</div>
       ${sigHtml(r.authorUid)}
     </div>
   </article>`).join("");
@@ -456,6 +709,12 @@ function updateReplyList() {
 }
 
 function composerHtml(t) {
+  if (t.locked) {
+    return `<div class="composer login-cta">
+      <h3>Konu kilitli</h3>
+      <p>Bu konu yönetici tarafından kilitlendi; yeni yanıt yazılamaz.${canModerate() ? " Kilidi kaldırmak için üstteki “Kilidi aç” düğmesini kullan." : ""}</p>
+    </div>`;
+  }
   if (!state.user) {
     return `<div class="composer login-cta">
       <h3>Yanıt yaz</h3>
@@ -472,8 +731,8 @@ function composerHtml(t) {
   const val = state.draft.replyTopic === t.id ? state.draft.reply : "";
   return `<form class="composer" id="replyForm">
     <h3>Yanıt yaz</h3>
-    <textarea id="replyBody" placeholder="Yanıtını buraya yaz... (Markdown destekli)">${esc(val)}</textarea>
-    <div class="row"><span class="hint">${esc((myProfile() || {}).name || state.user.name)} olarak yazıyorsun · Markdown desteklenir</span>
+    <textarea id="replyBody" placeholder="Yanıtını buraya yaz...">${esc(val)}</textarea>
+    <div class="row"><span class="hint">${esc((myProfile() || {}).name || state.user.name)} olarak yazıyorsun</span>
       <button class="btn primary" type="submit">Yanıtla</button></div>
   </form>`;
 }
@@ -532,7 +791,14 @@ function renderNew(catId) {
       <div class="field"><label for="ntCat">Bölüm</label>
         <select id="ntCat">${state.cats.map(c => `<option value="${esc(c.id)}" ${c.id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
       <div class="field"><label for="ntBody">Mesaj</label>
-        <textarea id="ntBody" placeholder="Konunun detayını yaz... (Markdown destekli)">${esc(state.draft.body)}</textarea></div>
+        <textarea id="ntBody" placeholder="Konunun detayını yaz...">${esc(state.draft.body)}</textarea></div>
+      <div class="form-grid">
+        <div class="field"><label for="ntFileName">Dosya adı (isteğe bağlı)</label>
+          <input id="ntFileName" maxlength="80" value="${esc(state.draft.fileName)}" placeholder="örn. oyun.rar, mod.zip"></div>
+        <div class="field"><label for="ntFileUrl">İndirme bağlantısı (isteğe bağlı)</label>
+          <input id="ntFileUrl" type="url" maxlength="500" value="${esc(state.draft.fileUrl)}" placeholder="https://..."></div>
+      </div>
+      <p class="hint" style="margin:-.4rem 0 0">Dosya veya oyun paylaşırken güvenilir bir indirme bağlantısı ekle. Doğrudan dosya yükleme için Firebase Storage (ücretli plan) gerekir; şu an bağlantıyla paylaşım destekleniyor.</p>
       <div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:.8rem;flex-wrap:wrap">
         <span class="hint" style="font-size:.78rem;color:var(--muted2)">${esc((myProfile() || {}).name || state.user.name)} olarak paylaşılacak</span>
         <button class="btn primary" type="submit">Konuyu yayınla</button>
@@ -547,17 +813,31 @@ function bindNewForm() {
   const title = document.getElementById("ntTitle");
   const cat = document.getElementById("ntCat");
   const body = document.getElementById("ntBody");
+  const fileName = document.getElementById("ntFileName");
+  const fileUrl = document.getElementById("ntFileUrl");
   title.addEventListener("input", () => { state.draft.title = title.value; });
   cat.addEventListener("change", () => { state.draft.catId = cat.value; });
   body.addEventListener("input", () => { state.draft.body = body.value; });
+  fileName.addEventListener("input", () => { state.draft.fileName = fileName.value; });
+  fileUrl.addEventListener("input", () => { state.draft.fileUrl = fileUrl.value; });
 
   document.getElementById("newForm").addEventListener("submit", async ev => {
     ev.preventDefault();
     const t = title.value.trim();
-    const b = body.value.trim();
+    let b = body.value.trim();
     if (t.length < 5) return toast("Başlık en az 5 karakter olmalı.", true);
     if (b.length < 10) return toast("Mesaj en az 10 karakter olmalı.", true);
     if (!state.cats.some(c => c.id === cat.value)) return toast("Geçerli bir bölüm seç.", true);
+    const fname = fileName.value.trim();
+    const furl = fileUrl.value.trim();
+    if (furl) {
+      if (!httpUrl(furl)) return toast("İndirme bağlantısı http:// veya https:// ile başlamalı.", true);
+      const safeName = fname.replace(/\s+/g, " ").trim();
+      const safeUrl = encodeURI(furl);
+      b += safeName ? `\n\nDosya: ${safeName} — ${safeUrl}` : `\n\nDosya: ${safeUrl}`;
+    } else if (fname) {
+      return toast("Dosya adı girdin; lütfen indirme bağlantısını da ekle.", true);
+    }
     const btn = ev.target.querySelector('button[type="submit"]');
     btn.disabled = true;
     try {
@@ -565,6 +845,8 @@ function bindNewForm() {
       state.draft.title = "";
       state.draft.body = "";
       state.draft.catId = "";
+      state.draft.fileName = "";
+      state.draft.fileUrl = "";
       toast("Konun yayınlandı!");
       location.hash = "#/konu/" + encodeURIComponent(id);
     } catch (e) {
@@ -573,6 +855,57 @@ function bindNewForm() {
       btn.disabled = false;
     }
   });
+}
+
+/* ==================== kurallar ==================== */
+function renderRules() {
+  const custom = String(SITE.rulesText || "").trim();
+  const title = String(SITE.rulesTitle || "").trim() || "Forum kuralları";
+  const body = custom ? plainToHtml(custom) : `
+      <p>DonanımAvcısı herkesin rahatça paylaşım yapabildiği bir topluluktur. Aşağıdaki kurallar hem forumda hem de dosya/oyun paylaşımlarında geçerlidir.</p>
+      <h2>1. Saygı</h2>
+      <ul>
+        <li>Hakaret, tehdit, ayrımcılık ve kişisel saldırı yasaktır.</li>
+        <li>Farklı görüşlere saygı göster; tartışmayı kişiye değil konuya taşı.</li>
+        <li>Yönetici ve moderatörlerin uyarılarına uy.</li>
+      </ul>
+      <h2>2. Konu açma</h2>
+      <ul>
+        <li>Konuyu doğru bölümde aç ve başlığı kısa, açıklayıcı yaz.</li>
+        <li>Aynı konuyu tekrar açmak, konu dışına çıkmak ve spam yasaktır.</li>
+        <li>Reklam, davet linki ve izinsiz tanıtım paylaşma.</li>
+      </ul>
+      <h2>3. İçerik ve telif</h2>
+      <ul>
+        <li>Yalnızca yasal içerik paylaş: crack, korsan oyun/yazılım, lisans anahtarı ve benzeri paylaşımlar yasaktır.</li>
+        <li>Alıntı yaptığın içeriğin kaynağını belirt.</li>
+        <li>Zararlı dosya, virüs veya güvenliği tehlikeye atan bağlantı paylaşma.</li>
+      </ul>
+      <h2>4. Oyun ve dosya paylaşımı</h2>
+      <ul>
+        <li>Oyun paylaşırken platform, sürüm ve kısa açıklama ekle; varsa ekran görüntüsü koy.</li>
+        <li>İndirme bağlantısının güvenilir ve yasal olmasından paylaşan sorumludur.</li>
+        <li>Dosyaları paylaşmadan önce virüs taramasından geçir; şüpheli dosyaları paylaşma.</li>
+        <li>Dosya yükleme şu an bağlantı ile yapılır; bağlantıların süresi dolabileceğini unutma.</li>
+      </ul>
+      <h2>5. Kişisel bilgiler</h2>
+      <ul>
+        <li>Telefon, adres, kimlik numarası, şifre gibi kişisel bilgileri paylaşma.</li>
+        <li>Başkasının özel bilgilerini izinsiz yayınlamak yasaktır.</li>
+      </ul>
+      <h2>6. Moderasyon ve ban</h2>
+      <ul>
+        <li>Kural ihlallerinde içerik kaldırılabilir, uyarı verilebilir veya süreli/süresiz ban uygulanabilir.</li>
+        <li>Ban kararlarına itiraz etmek için yönetimle iletişime geç.</li>
+      </ul>`;
+  app.innerHTML = `${crumbs([title])}
+  <div class="page-head"><div><h1>${esc(title)}</h1><div class="sub">Topluluğun düzenli ve güvenli kalması için</div></div></div>
+  <div class="page-card">
+    <div class="prose">${body}</div>
+    <p class="hint" style="margin:1.2rem 0 .6rem">Kurallar güncellenebilir; son karar yönetimdedir.</p>
+    <div class="hero-actions"><button class="btn primary" data-act="new-topic">+ Konu aç</button><a class="btn ghost" href="#/uyeler">Üyelere göz at</a></div>
+  </div>`;
+  renderFoot();
 }
 
 /* ==================== üyeler ==================== */
@@ -656,7 +989,7 @@ async function renderProfile(id) {
       ${selfBan ? `<p class="ban-inline">Hesabın askıya alındı${state.ban.reason ? ": " + esc(state.ban.reason) : "."} Bitiş: ${esc(state.ban.until ? fullDate(state.ban.until) : "süresiz")}.</p>` : ""}
     </div>
   </div>
-  ${p.signature ? `<div class="page-card sig-card"><h3>İmza</h3><div class="prose">${mdToHtml(p.signature)}</div></div>` : ""}
+  ${p.signature ? `<div class="page-card sig-card"><h3>İmza</h3><div class="prose">${plainToHtml(p.signature)}</div></div>` : ""}
   <section class="block">
     <div class="block-head"><h2>${esc(p.name)} kullanıcısının konuları</h2><span class="sub-count">${nfmt(topics.length)} konu</span></div>
     ${topics.map(topicRow).join("") || emptyBox("Henüz konu açmamış.")}
@@ -690,7 +1023,7 @@ function renderSettings() {
           <div class="field"><label for="pLocation">Konum</label><input id="pLocation" maxlength="60" value="${esc(p.location || "")}" placeholder="İstanbul, Türkiye"></div>
           <div class="field"><label for="pWebsite">Web sitesi</label><input id="pWebsite" maxlength="200" value="${esc(p.website || "")}" placeholder="https://ornek.com"></div>
         </div>
-        <div class="field"><label for="pSignature">İmza (mesajlarının altında görünür)</label><textarea id="pSignature" maxlength="300" style="min-height:5rem" placeholder="Kısa bir imza; Markdown desteklenir">${esc(p.signature || "")}</textarea></div>
+        <div class="field"><label for="pSignature">İmza (mesajlarının altında görünür)</label><textarea id="pSignature" maxlength="300" style="min-height:5rem" placeholder="Kısa bir imza">${esc(p.signature || "")}</textarea></div>
         <div class="row" style="display:flex;gap:.5rem;flex-wrap:wrap">
           <button class="btn primary" type="submit">Kaydet</button>
           <a class="btn ghost" href="#/uye/${encodeURIComponent(state.user.uid)}">Profili gör</a>
@@ -890,7 +1223,40 @@ document.addEventListener("click", async ev => {
     else if (act === "logout") { ev.preventDefault(); await backend.logout(); toast("Çıkış yapıldı."); }
     else if (act === "new-topic") { ev.preventDefault(); requireAuthAndGo(""); }
     else if (act === "new-topic-cat") { ev.preventDefault(); requireAuthAndGo(el.dataset.cat || ""); }
+    else if (act === "dismiss-app") {
+      ev.preventDefault();
+      try { localStorage.setItem("da.androidPromo", "1"); } catch {}
+      const promo = document.querySelector(".app-promo");
+      if (promo) promo.remove();
+    }
+    else if (act === "dismiss-ann") {
+      ev.preventDefault();
+      const text = String((SITE.announcement || {}).text || "").trim();
+      try { localStorage.setItem("da.annClosed", text); } catch {}
+      const ann = document.querySelector(".ann-banner");
+      if (ann) ann.remove();
+    }
     else if (act === "reload") { ev.preventDefault(); location.reload(); }
+    else if (act === "pin-topic") {
+      ev.preventDefault();
+      if (!canModerate() || currentView.name !== "topic") return;
+      const on = el.dataset.on === "1";
+      el.disabled = true;
+      await backend.setTopicFlags(el.dataset.id, { pinned: !on });
+      if (state.topic && state.topic.id === el.dataset.id) state.topic.pinned = !on;
+      toast(on ? "Sabitleme kaldırıldı." : "Konu sabitlendi.");
+      route(true);
+    }
+    else if (act === "lock-topic") {
+      ev.preventDefault();
+      if (!canModerate() || currentView.name !== "topic") return;
+      const on = el.dataset.on === "1";
+      el.disabled = true;
+      await backend.setTopicFlags(el.dataset.id, { locked: !on });
+      if (state.topic && state.topic.id === el.dataset.id) state.topic.locked = !on;
+      toast(on ? "Konu kilidi açıldı." : "Konu kilitlendi.");
+      route(true);
+    }
     else if (act === "del-topic") {
       ev.preventDefault();
       if (!canModerate()) return;

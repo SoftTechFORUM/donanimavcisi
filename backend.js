@@ -88,7 +88,48 @@
 
   const DEFAULT_SITE = {
     title: "DonanımAvcısı",
-    description: "Donanım, yazılım ve teknoloji üzerine herkesin konu açabildiği topluluk forumu."
+    tagline: "Teknoloji Forumu",
+    description: "Donanım, yazılım ve teknoloji üzerine herkesin konu açabildiği topluluk forumu.",
+    logo: "images/logo.png",
+    accent: "#a855f7",
+    accent2: "#d946ef",
+    heroTitle: "",
+    heroText: "Giriş yap ya da misafir olarak katıl; herkes konu açabilir.",
+    heroBtn1: "+ Konu aç",
+    heroBtn2: "Teknoloji sayfası",
+    heroBtn2Href: "#/sayfa/teknoloji",
+    showStats: true,
+    showCategories: true,
+    showLatest: true,
+    newsHeading: "Son haberler",
+    newsNavLinks: [
+      { label: "Haberler", href: "index.html" },
+      { label: "Forum", href: "forum.html" }
+    ],
+    navLinks: [
+      { label: "Haberler", href: "index.html" },
+      { label: "Forum", href: "#/" },
+      { label: "Üyeler", href: "#/uyeler" },
+      { label: "Teknoloji", href: "#/sayfa/teknoloji" },
+      { label: "Kurallar", href: "#/kurallar" }
+    ],
+    announcement: { enabled: false, text: "" },
+    promo: {
+      enabled: true,
+      title: "DonanımAvcısı Android'de",
+      text: "Forum artık cebinde: APK'yı indir, kur ve tam ekran kullan.",
+      label: "APK indir",
+      url: "donanimavcisi.apk"
+    },
+    footerText: "herkesin paylaştığı teknoloji topluluğu",
+    footerLinks: [
+      { label: "Haberler", href: "index.html" },
+      { label: "Üyeler", href: "#/uyeler" },
+      { label: "Kurallar", href: "#/kurallar" }
+    ],
+    rulesTitle: "Forum kuralları",
+    rulesText: "",
+    customCss: ""
   };
 
   /* ==================== DEMO (Firebase yoksa) ==================== */
@@ -98,7 +139,7 @@
     const put = (k, v) => { localStorage.setItem(KEY + k, JSON.stringify(v)); notify(); };
     const del = k => { localStorage.removeItem(KEY + k); notify(); };
 
-    const subs = { categories: new Set(), topics: new Set(), replies: new Map(), pages: new Set(), config: new Set(), auth: new Set() };
+    const subs = { categories: new Set(), topics: new Set(), replies: new Map(), pages: new Set(), config: new Set(), auth: new Set(), news: new Set() };
 
     function notify() {
       subs.categories.forEach(cb => cb(getCats()));
@@ -106,6 +147,7 @@
       subs.replies.forEach((set, id) => set.forEach(cb => cb(getReplies(id))));
       subs.pages.forEach(cb => cb(Object.values(raw("pages", {})).map(p => ({ ...p }))));
       subs.config.forEach(cb => cb(raw("config", {})));
+      subs.news.forEach(cb => cb(getNews()));
       subs.auth.forEach(cb => cb(currentUser()));
     }
     addEventListener("storage", e => { if (e.key && e.key.startsWith(KEY)) notify(); });
@@ -136,7 +178,7 @@
       }));
     }
     if (!raw("bans", null)) localStorage.setItem(KEY + "bans", JSON.stringify({}));
-    if (!raw("roles", null)) localStorage.setItem(KEY + "roles", JSON.stringify({ "demo-yonetim": "admin" }));
+    if (!raw("news", null)) localStorage.setItem(KEY + "news", JSON.stringify({}));    if (!raw("roles", null)) localStorage.setItem(KEY + "roles", JSON.stringify({ "demo-yonetim": "admin" }));
     else {
       const seedRoles = raw("roles", {});
       if (seedRoles["demo-yonetim"] !== "admin") { seedRoles["demo-yonetim"] = "admin"; localStorage.setItem(KEY + "roles", JSON.stringify(seedRoles)); }
@@ -151,6 +193,7 @@
     const getCats = () => raw("categories", []).slice().sort((a, b) => a.order - b.order);
     const getTopics = () => raw("topics", []).slice().sort((a, b) => (b.lastReplyAt || 0) - (a.lastReplyAt || 0));
     const getReplies = id => raw("replies." + id, []).slice().sort((a, b) => a.createdAt - b.createdAt);
+    const getNews = () => Object.values(raw("news", {})).map(n => ({ ...n, id: n.id })).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     const currentUser = () => raw("auth", null);
     const getUsers = () => raw("users", {});
     const getRoles = () => raw("roles", {});
@@ -186,6 +229,7 @@
 
     return {
       mode: "demo",
+      getDataError: () => "",
       async isAdmin() { const u = currentUser(); return !!(u && roleOf(u.uid) === "admin"); },
       onAuth(cb) { subs.auth.add(cb); cb(currentUser()); return () => subs.auth.delete(cb); },
       async login(email) {
@@ -231,12 +275,12 @@
       },
 
       async getTopic(id) { return getTopics().find(t => t.id === id) || null; },
-      async createTopic({ catId, title, body }) {
+      async createTopic({ catId, title, body, format }) {
         const u = currentUser();
         if (!u) throw new Error("Yazmak için giriş yapmalısın.");
         const ban = activeBanOf(u.uid);
         if (ban) throw new Error("Hesabın askıya alındı" + (ban.reason ? ": " + ban.reason : "."));
-        const t = { id: uid(), catId, title, body, authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: Date.now(), lastReplyAt: Date.now(), replyCount: 0 };
+        const t = { id: uid(), catId, title, body, format: format === "markdown" ? "markdown" : "plain", authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: Date.now(), lastReplyAt: Date.now(), replyCount: 0 };
         put("topics", [...raw("topics", []), t]);
         bumpUser(u.uid, "topicCount", 1);
         return t.id;
@@ -249,12 +293,24 @@
         const topics = raw("topics", []);
         const t = topics.find(x => x.id === topicId);
         if (!t) throw new Error("Konu bulunamadı.");
-        const r = { id: uid(), body, authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: Date.now() };
+        if (t.locked) throw new Error("Konu kilitli; yanıt yazılamaz.");
+        const r = { id: uid(), body, format: "plain", authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: Date.now() };
         put("replies." + topicId, [...raw("replies." + topicId, []), r]);
         t.replyCount = (t.replyCount || 0) + 1;
         t.lastReplyAt = Date.now();
         put("topics", topics);
         bumpUser(u.uid, "replyCount", 1);
+      },
+      async setTopicFlags(id, patch) {
+        const cu = currentUser();
+        const role = cu ? roleOf(cu.uid) : "";
+        if (role !== "admin" && role !== "mod") throw new Error("Yönetici yetkisi gerekli.");
+        const topics = getTopics();
+        const t = topics.find(x => x.id === id);
+        if (!t) throw new Error("Konu bulunamadı.");
+        if (patch.pinned != null) t.pinned = !!patch.pinned;
+        if (patch.locked != null) t.locked = !!patch.locked;
+        put("topics", topics);
       },
       async deleteTopic(topicId) {
         const cu = currentUser(); const role = cu ? roleOf(cu.uid) : "";
@@ -363,7 +419,25 @@
 
       async getConfig() { return raw("config", {}); },
       watchConfig(cb) { subs.config.add(cb); cb(raw("config", {})); return () => subs.config.delete(cb); },
-      async saveConfig(c) { put("config", { ...raw("config", {}), ...c }); }
+      async saveConfig(c) { put("config", { ...raw("config", {}), ...c }); },
+
+      watchNews(cb) { subs.news.add(cb); cb(getNews()); return () => subs.news.delete(cb); },
+      async saveNews(id, { title, category, cover, excerpt, body, authorName }) {
+        const news = raw("news", {});
+        const auth = currentUser();
+        const now = Date.now();
+        const key = id || uid();
+        const prev = news[key] || {};
+        news[key] = {
+          id: key, title, category: category || "", cover: cover || "", excerpt: excerpt || "", body: body || "",
+          authorUid: (auth && auth.uid) || prev.authorUid || "demo-yonetim",
+          authorName: authorName || (auth && auth.name) || prev.authorName || "DonanımAvcısı",
+          createdAt: prev.createdAt || now, updatedAt: now
+        };
+        put("news", news);
+        return key;
+      },
+      async deleteNews(id) { const news = raw("news", {}); delete news[id]; put("news", news); }
     };
   }
 
@@ -380,7 +454,8 @@
     const ms = v => v && typeof v.toMillis === "function" ? v.toMillis() : (v || null);
     const mapTopic = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt), lastReplyAt: ms(x.lastReplyAt) }; };
     const mapReply = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt) }; };
-    const mapUser = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt), updatedAt: ms(x.updatedAt) }; };
+    const mapUser = d => { const x = d.data(); return { ...x, id: d.id, uid: x.uid || d.id, createdAt: ms(x.createdAt), updatedAt: ms(x.updatedAt) }; };
+    let dataError = "";
 
     const bump = (id, field, n) => {
       if (!id) return;
@@ -403,7 +478,8 @@
           topicCount: 0, replyCount: 0
         });
       } catch (e) {
-        console.warn("Profil oluşturulamadı:", e.code || e.message);
+        dataError = e.code || e.message || "profil oluşturulamadı";
+        console.warn("Profil oluşturulamadı:", dataError);
       }
     }
 
@@ -461,10 +537,11 @@
         const d = await F.getDoc(F.doc(db, "topics", id));
         return d.exists() ? mapTopic(d) : null;
       },
-      async createTopic({ catId, title, body }) {
+      async createTopic({ catId, title, body, format }) {
         const u = authUser(); if (!u) throw new Error("Yazmak için giriş yapmalısın.");
         const ref = await F.addDoc(F.collection(db, "topics"), {
-          catId, title, body, authorUid: u.uid, authorName: u.name, guest: !!u.guest,
+          catId, title, body, format: format === "markdown" ? "markdown" : "plain",
+          authorUid: u.uid, authorName: u.name, guest: !!u.guest,
           createdAt: F.serverTimestamp(), lastReplyAt: F.serverTimestamp(), replyCount: 0
         });
         bump(u.uid, "topicCount", 1);
@@ -473,7 +550,7 @@
       async createReply(topicId, body) {
         const u = authUser(); if (!u) throw new Error("Yanıtlamak için giriş yapmalısın.");
         await F.addDoc(F.collection(db, "topics", topicId, "replies"), {
-          body, authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: F.serverTimestamp()
+          body, format: "plain", authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: F.serverTimestamp()
         });
         await F.updateDoc(F.doc(db, "topics", topicId), { replyCount: F.increment(1), lastReplyAt: F.serverTimestamp() });
         bump(u.uid, "replyCount", 1);
@@ -504,10 +581,17 @@
         try { await F.updateDoc(F.doc(db, "topics", topicId), { replyCount: F.increment(-1) }); } catch {}
         bump(authorUid, "replyCount", -1);
       },
+      async setTopicFlags(id, patch) {
+        const data = {};
+        if (patch.pinned != null) data.pinned = !!patch.pinned;
+        if (patch.locked != null) data.locked = !!patch.locked;
+        if (!Object.keys(data).length) return;
+        await F.updateDoc(F.doc(db, "topics", id), data);
+      },
 
       async getProfile(id) {
         try { const d = await F.getDoc(F.doc(db, "users", id)); return d.exists() ? mapUser(d) : null; }
-        catch { return null; }
+        catch (e) { dataError = e.code || e.message || "okunamadı"; return null; }
       },
       async getProfiles(ids) {
         const out = {}, list = [...new Set((ids || []).filter(Boolean))];
@@ -517,7 +601,7 @@
           try {
             const snap = await F.getDocs(F.query(F.collection(db, "users"), F.where(F.documentId(), "in", chunk)));
             snap.docs.forEach(d => { out[d.id] = mapUser(d); });
-          } catch (e) { console.warn("Profiller okunamadı:", e.code || e.message); }
+          } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Profiller okunamadı:", dataError); }
         }
         return out;
       },
@@ -539,8 +623,9 @@
         try {
           const snap = await F.getDocs(F.query(F.collection(db, "users"), F.limit(500)));
           return snap.docs.map(mapUser).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        } catch (e) { console.warn("Üyeler okunamadı:", e.code || e.message); return []; }
+        } catch (e) { dataError = e.code || e.message || "okunamadı"; console.warn("Üyeler okunamadı:", dataError); return []; }
       },
+      getDataError: () => dataError,
       async getUserTopics(id) {
         try {
           const snap = await F.getDocs(F.query(F.collection(db, "topics"), F.where("authorUid", "==", id), F.limit(40)));
@@ -628,7 +713,27 @@
       watchConfig(cb) {
         return F.onSnapshot(F.doc(db, "config", "site"), d => cb(d.exists() ? d.data() : {}), err => console.error("ayarlar:", err));
       },
-      async saveConfig(c) { await F.setDoc(F.doc(db, "config", "site"), c, { merge: true }); }
+      async saveConfig(c) { await F.setDoc(F.doc(db, "config", "site"), c, { merge: true }); },
+
+      watchNews(cb) {
+        const q = F.query(F.collection(db, "news"), F.orderBy("createdAt", "desc"));
+        return F.onSnapshot(q, snap => cb(snap.docs.map(d => {
+          const x = d.data();
+          return { ...x, id: d.id, createdAt: ms(x.createdAt), updatedAt: ms(x.updatedAt) };
+        })), err => { dataError = err && (err.code || err.message) || "news-read-failed"; });
+      },
+      async saveNews(id, { title, category, cover, excerpt, body, authorName }) {
+        const u = auth.currentUser;
+        const data = {
+          title, category: category || "", cover: cover || "", excerpt: excerpt || "", body: body || "",
+          authorUid: u ? u.uid : "", authorName: authorName || "", updatedAt: F.serverTimestamp()
+        };
+        if (id) { await F.updateDoc(F.doc(db, "news", id), data); return id; }
+        data.createdAt = F.serverTimestamp();
+        const ref = await F.addDoc(F.collection(db, "news"), data);
+        return ref.id;
+      },
+      async deleteNews(id) { await F.deleteDoc(F.doc(db, "news", id)); }
     };
   }
 

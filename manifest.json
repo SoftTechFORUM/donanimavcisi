@@ -1,7 +1,7 @@
 {
-  "name": "DonanımAvcısı — Teknoloji Forumu",
+  "name": "DonanımAvcısı — Teknoloji Haberleri ve Forum",
   "short_name": "DonanımAvcısı",
-  "description": "Donanım, yazılım ve teknoloji üzerine herkesin konu açabildiği topluluk forumu.",
+  "description": "Donanım, yazılım ve teknoloji haberleri; ayrıca herkesin konu açabildiği topluluk forumu.",
   "lang": "tr",
   "dir": "ltr",
   "id": "./",
@@ -11,7 +11,7 @@
   "orientation": "any",
   "background_color": "#0a0610",
   "theme_color": "#0a0610",
-  "categories": ["social", "news"],
+  "categories": ["news", "social"],
   "icons": [
     {
       "src": "images/icon-192.png",
@@ -34,12 +34,16 @@
   ],
   "shortcuts": [
     {
+      "name": "Forum",
+      "url": "./forum.html"
+    },
+    {
       "name": "Üyeler",
-      "url": "./index.html#/uyeler"
+      "url": "./forum.html#/uyeler"
     },
     {
       "name": "Teknoloji",
-      "url": "./index.html#/sayfa/teknoloji"
+      "url": "./forum.html#/sayfa/teknoloji"
     }
   ]
 }
