@@ -27,7 +27,7 @@
 .content-admin{min-width:0}
 
 /* genel bakış */
-.stat-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:.8rem;margin-bottom:1.1rem}
+.stat-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr));gap:.8rem;margin-bottom:1.1rem}
 .scard{background:var(--panel);border:1px solid var(--line);border-radius:.7rem;padding:.8rem 1rem}
 .scard b{display:block;font-size:1.5rem;font-weight:900;letter-spacing:-.02em}
 .scard span{font-size:.78rem;color:var(--muted)}
@@ -47,6 +47,13 @@
 .arow .main small{color:var(--muted);font-size:.78rem}
 .arow .acts{display:flex;gap:.35rem;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
 .mini-empty{padding:1.2rem;text-align:center;color:var(--muted2);font-size:.86rem}
+
+/* üyeler */
+.users-search{flex:0 1 18rem;max-width:18rem}
+.user-row .avatar{width:2.4rem;height:2.4rem;font-size:.85rem}
+.user-row .main b .badge{margin-left:.35rem}
+.uid-small{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.68rem;color:var(--muted2);word-break:break-all}
+.modal-card .quick .btn{width:auto;flex:1}
 
 /* kategori düzenleyici */
 .cat-ed{display:grid;grid-template-columns:1fr 1.4fr 4.5rem auto;gap:.5rem;align-items:center;padding:.45rem 0;border-top:1px solid var(--line)}
@@ -76,4 +83,5 @@
   .cat-ed{grid-template-columns:1fr;gap:.35rem;padding:.7rem 0}
   .arow{flex-direction:column;align-items:stretch}
   .arow .acts{justify-content:flex-start}
+  .users-search{flex:1 1 100%;max-width:none}
 }

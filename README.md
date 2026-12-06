@@ -9,9 +9,11 @@ Kurulum yapılmadan site **demo modunda** çalışır: tüm veriler o tarayıcı
 - Forum: bölümler, konular, yanıtlar; Technopat tarzı mor–siyah tema
 - Giriş: e-posta + şifre ile üyelik ya da **misafir** olarak yazma
 - Konu açma, yanıtlama, alıntılama, arama
+- **Üye profilleri:** avatar (bağlantı), biyografi, konum, web sitesi, imza; herkese açık profil sayfası ve üye dizini
+- **Ban sistemi:** yönetici sebep ve süre (1/7/30 gün veya süresiz) ile banlar; banlı üye konu açamaz, yanıt yazamaz; süre dolunca ban kendiliğinden etkisizleşir
 - Markdown içerik; DOMPurify ile XSS koruması
-- Yönetim paneli: moderasyon, bölüm yönetimi, **sayfalar (Teknoloji)**, site ayarları, eski yazıları içe aktarma
-- Yönetici yetkisi: Firestore'daki `admins/{uid}` belgesi
+- Yönetim paneli: moderasyon, **üyeler (ban / yetki)**, bölüm yönetimi, **sayfalar (Teknoloji)**, site ayarları, eski yazıları içe aktarma
+- Yönetici yetkisi: Firestore'daki `admins/{uid}` belgesi; ilk yönetici konsoldan, sonrakiler panelden eklenebilir
 
 ## Yayına alma (GitHub Pages)
 
@@ -22,47 +24,80 @@ Kurulum yapılmadan site **demo modunda** çalışır: tüm veriler o tarayıcı
 
 ## Firebase kurulumu (çok kullanıcılı forum için)
 
-Demo modu yalnızca tek tarayıcıda çalışır. Herkesin paylaşım yapabilmesi için Firebase gerekir (ücretsiz Spark planı yeterlidir):
+Demo modu yalnızca tek tarayıcıda çalışır. Herkesin paylaşım yapabilmesi için Firebase gerekir (ücretsiz Spark planı yeterlidir).
 
-1. [console.firebase.google.com](https://console.firebase.google.com) → **Add project**.
-2. **Build → Authentication → Get started**.
-   - **Sign-in method → Email/Password** → Enable.
-   - **Sign-in method → Anonymous** → Enable (misafir yazarlar için).
-3. **Build → Firestore Database → Create database** → Production mode → bölge seç.
-4. **Rules** sekmesine `firebase-rules.txt` dosyasının içeriğini yapıştır → **Publish**.
-5. Proje ayarları → **Your apps → Web (</>)** → uygulama ekle; çıkan `firebaseConfig` değerlerini depodaki **`firebase-config.json`** dosyasına yaz:
+> **Önemli:** Firebase konsolu 2025–2026'da yenilendi; artık **"Build" menüsü yok**. Firestore **Databases & Storage → Firestore** altında, kimlik doğrulama doğrudan **Authentication** altında. Menü bulmakta zorlanırsan paneldeki **Kurulum** bölümünde proje kimliğine göre hazır konsol bağlantıları çıkar.
+
+1. [console.firebase.google.com](https://console.firebase.google.com) → **Add project** (proje adı: `donanimavcisi` olabilir).
+2. **Databases & Storage → Firestore → Create database**:
+   - Sihirbazda **Standard edition** seç.
+   - Bölge seç (örn. `europe-west1`).
+   - **Production mode** → **Create**.
+   - Aynı sayfadaki **Rules** sekmesine `firebase-rules.txt` içeriğini yapıştır → **Publish**.
+   - **Güncelleme notu:** Profil ve ban özellikleri `users`, `bans` ve genişletilmiş `admins` kurallarını gerektirir. Depodan yeni `firebase-rules.txt` çektikten sonra kuralları **tekrar Publish et**; aksi hâlde profil kaydetme ve banlama "permission-denied" verir.
+3. **Authentication → Get started**:
+   - **Sign-in method** sekmesi → **Email/Password** → Enable.
+   - **Anonymous** → Enable (misafir yazarlar için).
+   - **Settings** sekmesi → **Authorized domains** → GitHub Pages alan adını ekle: `KULLANICI_ADIN.github.io` (klasör yolu gerekmez). `localhost` zaten listede.
+4. Sağ üst **⚙ → Project settings → General → Your apps** → **Web (</>)** ile uygulama ekle; çıkan `firebaseConfig` değerlerini depodaki **`firebase-config.json`** dosyasına yaz:
    ```json
    {
      "apiKey": "...",
      "authDomain": "proje.firebaseapp.com",
      "projectId": "proje",
-     "storageBucket": "proje.appspot.com",
+     "storageBucket": "proje.firebasestorage.app",
      "messagingSenderId": "...",
      "appId": "..."
    }
    ```
-6. Siteyi yenile. Panelde **Kurulum** bölümü "Firebase" gösteriyorsa bağlantı tamamdır.
+   (Değerlerin adlarını değiştirme; yalnızca tırnak içlerini doldur.)
+5. Değişikliği GitHub'a yükle ve siteyi yenile. Panelde **Kurulum** bölümü "Firebase" gösteriyorsa bağlantı tamamdır. "Demo modu" kalıyorsa **Kurulum → Bağlantıyı test et** düğmesi hatayı yazar.
 
 > Web config anahtarı herkese açıktır, gizli değildir. Güvenliği Firestore kuralları sağlar.
+
+### Sık karşılaşılan hatalar
+
+| Belirti | Çözüm |
+| --- | --- |
+| Site hâlâ "Demo modu" | `firebase-config.json` içinde `apiKey`, `projectId`, `appId` üçü de dolu mu? Dosya GitHub'a yüklendi mi? Tarayıcıda Ctrl+F5. |
+| `unauthorized-domain` | Authentication → Settings → **Authorized domains**'e `KULLANICI.github.io` ekle. |
+| `Missing or insufficient permissions` | Firestore → **Rules** sekmesinde `firebase-rules.txt` yayınlanmamış. Publish et. |
+| `auth/operation-not-allowed` | Authentication → Sign-in method'ta Email/Password veya Anonymous kapalı. |
+| `auth/api-key-not-valid` | `apiKey` yanlış kopyalanmış; konsoldaki web app config'i yeniden al. |
 
 ### Yönetici yetkisi
 
 1. Siteden (ya da panelden) **e-posta + şifre ile kayıt ol**.
 2. Panelde giriş yap; yetkisiz ekran sana **UID** gösterir → **Kopyala**.
-3. Firebase Console → Firestore → **admins** koleksiyonu oluştur → yeni belge, Document ID = UID (alan eklemene gerek yok).
+3. Firebase Console → **Databases & Storage → Firestore → Data** → **admins** koleksiyonu oluştur → yeni belge, Document ID = UID (alan eklemene gerek yok).
 4. Paneli yenile; yönetim ekranı açılır.
 
 ## Yönetim paneli
 
 `admin.html` (ya da anasayfadaki **Yönetim** bağlantısı). Bölümler:
 
-- **Genel bakış:** konu/mesaj/bölüm/sayfa sayıları, UID, "Varsayılan içeriği oluştur" (bölümler + hoş geldin konusu + Teknoloji sayfası).
+- **Genel bakış:** konu/mesaj/üye/ban/bölüm/sayfa sayıları, UID, "Varsayılan içeriği oluştur" (bölümler + hoş geldin konusu + Teknoloji sayfası).
 - **Moderasyon:** konuları listele, konuya git, konuyu ve yanıtlarını sil.
+- **Üyeler:** üye arama, profile gitme, **sebep + süre ile banlama**, ban kaldırma, yönetici yetkisi verme/alma (ilk yönetici hariç; demo modda rol yönetimi kapalıdır).
 - **Kategoriler:** bölüm ekle, ad/açıklama/sıra düzenle, sil (konusu olan bölüm silinmez).
 - **Sayfalar:** **Teknoloji** sayfasını ve diğer statik sayfaları Markdown ile düzenle, önizle, yeni sayfa ekle.
 - **Site ayarları:** site adı ve açıklaması.
 - **İçe aktar:** depodaki `posts/posts.json` + Markdown yazılarını foruma konu olarak taşır (aynı başlık atlanır).
 - **Kurulum:** Firebase adımları ve güvenlik notları.
+
+## Veri modeli (Firestore)
+
+| Koleksiyon | İçerik |
+| --- | --- |
+| `categories` | Forum bölümleri |
+| `topics` | Konular; her konunun altında `replies` alt koleksiyonu |
+| `pages` | Statik sayfalar (Teknoloji) |
+| `users` | Profil: ad, avatar bağlantısı, biyografi, konum, web sitesi, imza, konu/mesaj sayacı |
+| `bans` | Ban kaydı: `reason`, `until` (boş = süresiz), `byUid`, `byName` |
+| `config/site` | Site adı ve açıklaması |
+| `admins` | Yönetici UID'leri |
+
+Profiller herkese açıktır; kişi yalnızca kendi profilini düzenler. Ban kayıtlarını yalnızca yönetici okur/yazar; ban kontrolü güvenlik kurallarında yapılır, bu yüzden tarayıcı tarafı atlatılsa bile banlı kullanıcı yazamaz.
 
 ## Yerelde deneme
 
@@ -93,7 +128,8 @@ posts/              eski yazılar (içe aktarma kaynağı)
 
 ## Güvenlik notları
 
-- Tüm kullanıcı içeriği `marked` + `DOMPurify` ile temizlenir.
-- Firestore kuralları: herkes okur; konu/yanıt yalnızca giriş yapmış kullanıcı tarafından, kendi adına yazılır; silme ve yönetim işlemleri yalnızca yöneticiye açıktır.
-- Yazı içine görsel eklemek için Markdown bağlantısı kullan (dosya yükleme yok; Firebase Storage ücretli plan gerektirir).
+- Tüm kullanıcı içeriği (imza dahil) `marked` + `DOMPurify` ile temizlenir.
+- Firestore kuralları: herkes okur; konu/yanıt yalnızca giriş yapmış ve **banlı olmayan** kullanıcı tarafından, kendi adına yazılır; silme, ban ve yönetim işlemleri yalnızca yöneticiye açıktır.
+- Ban, sunucu tarafında `bans/{uid}` belgesiyle uygulanır; süreli banların bitişi kurallarda `request.time` ile karşılaştırılır, süre dolunca yazma kendiliğinden açılır.
+- Profil avatarı ve yazı görselleri bağlantı (URL) iledir; dosya yükleme yoktur (Firebase Storage ücretli plan gerektirir).
 - Panele hiçbir gizli anahtar gömülmez; yönetici yetkisi yalnızca `admins` koleksiyonundan gelir.

@@ -27,11 +27,43 @@
   const nfmt = n => Number(n || 0).toLocaleString("tr-TR");
   const uid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 9);
 
+  const httpUrl = s => {
+    const v = String(s || "").trim();
+    return /^https?:\/\/\S+$/i.test(v) ? v : "";
+  };
+  const imgSrc = s => {
+    const v = String(s || "").trim();
+    if (/^https?:\/\/\S+$/i.test(v)) return v;
+    if (/^[a-z0-9._/-]+\.(png|jpe?g|gif|webp|svg|avif)(\?\S*)?$/i.test(v)) return v;
+    return "";
+  };
+
   const CONFIG_URL = "firebase-config.json";
   async function loadConfig() {
     try { return await (await fetch(CONFIG_URL, { cache: "no-store" })).json(); } catch { return null; }
   }
   const configured = cfg => !!(cfg && cfg.apiKey && cfg.projectId && cfg.appId);
+
+  const ERROR_MAP = {
+    "auth/invalid-email": "E-posta adresi geçersiz.",
+    "auth/user-not-found": "Bu e-posta ile kayıtlı hesap yok.",
+    "auth/wrong-password": "Şifre hatalı.",
+    "auth/invalid-credential": "E-posta veya şifre hatalı.",
+    "auth/email-already-in-use": "Bu e-posta zaten kayıtlı. Giriş yapmayı dene.",
+    "auth/weak-password": "Şifre en az 6 karakter olmalı.",
+    "auth/operation-not-allowed": "Bu giriş yöntemi kapalı. Firebase Console → Authentication → Sign-in method → Email/Password (veya Anonymous) seçeneğini etkinleştir.",
+    "auth/admin-restricted-operation": "Anonim giriş kapalı. Firebase Console → Authentication → Sign-in method → Anonymous'u etkinleştir.",
+    "auth/unauthorized-domain": "Bu alan adı Firebase'de yetkili değil. Firebase Console → Authentication → Settings → Authorized domains listesine sitenin alan adını ekle (örn. kullanici.github.io).",
+    "auth/too-many-requests": "Çok fazla deneme yapıldı; biraz sonra tekrar dene.",
+    "auth/network-request-failed": "Ağ hatası. İnternet bağlantını kontrol et.",
+    "auth/api-key-not-valid": "API anahtarı geçersiz. firebase-config.json içindeki apiKey değerini kontrol et.",
+    "permission-denied": "Firestore izni yok. Firebase Console → Databases & Storage → Firestore → Rules sekmesine firebase-rules.txt içeriğini yapıştırıp Publish et.",
+    "unavailable": "Firebase'e ulaşılamadı. İnternet bağlantısını ve proje ayarlarını kontrol et."
+  };
+  const authErrMsg = e => {
+    const code = e && (e.code || "");
+    return ERROR_MAP[code] || (e && e.message ? e.message : "Bilinmeyen hata.");
+  };
 
   const DEFAULT_CATEGORIES = [
     { id: "duyurular", name: "Duyurular", desc: "Site haberleri ve duyurular", order: 1 },
@@ -92,27 +124,81 @@
       localStorage.setItem(KEY + "config", JSON.stringify(DEFAULT_SITE));
       localStorage.setItem(KEY + "seeded", "true");
     }
+    if (!raw("users", null)) {
+      const now = Date.now();
+      localStorage.setItem(KEY + "users", JSON.stringify({
+        "demo-yonetim": {
+          uid: "demo-yonetim", name: "DonanımAvcısı",
+          bio: "DonanımAvcısı forumunun kurucusu. Donanım, yazılım ve teknoloji üzerine paylaşımlar yapıyor.",
+          avatar: "images/logo.png", location: "", website: "", signature: "",
+          guest: false, createdAt: now - 30 * 86400000, updatedAt: now, topicCount: 1, replyCount: 0
+        }
+      }));
+    }
+    if (!raw("bans", null)) localStorage.setItem(KEY + "bans", JSON.stringify({}));
+    if (!raw("accounts", null)) localStorage.setItem(KEY + "accounts", JSON.stringify({}));
 
     const getCats = () => raw("categories", []).slice().sort((a, b) => a.order - b.order);
     const getTopics = () => raw("topics", []).slice().sort((a, b) => (b.lastReplyAt || 0) - (a.lastReplyAt || 0));
     const getReplies = id => raw("replies." + id, []).slice().sort((a, b) => a.createdAt - b.createdAt);
     const currentUser = () => raw("auth", null);
+    const getUsers = () => raw("users", {});
+    const activeBanOf = id => {
+      const b = raw("bans", {})[id];
+      if (!b) return null;
+      return (!b.until || Number(b.until) > Date.now()) ? { id, uid: id, ...b } : null;
+    };
+    const ensureProfile = u => {
+      const users = getUsers();
+      if (!users[u.uid]) {
+        users[u.uid] = {
+          uid: u.uid, name: u.name, bio: "", avatar: "", location: "", website: "", signature: "",
+          guest: !!u.guest, createdAt: Date.now(), updatedAt: Date.now(), topicCount: 0, replyCount: 0
+        };
+        put("users", users);
+      }
+      return users[u.uid];
+    };
+    const bumpUser = (id, field, n) => {
+      const users = getUsers();
+      if (!users[id]) return;
+      users[id][field] = Math.max(0, (Number(users[id][field]) || 0) + n);
+      put("users", users);
+    };
 
     return {
       mode: "demo",
       async isAdmin() { const u = currentUser(); return !!(u && u.isAdmin); },
       onAuth(cb) { subs.auth.add(cb); cb(currentUser()); return () => subs.auth.delete(cb); },
       async login(email) {
-        const u = { uid: "uy-" + uid(), name: String(email || "").split("@")[0] || "Üye", email, guest: false, isAdmin: true };
-        put("auth", u); return u;
+        const key = String(email || "").toLowerCase();
+        const accounts = raw("accounts", {});
+        if (!accounts[key]) {
+          accounts[key] = { uid: "uy-" + uid(), name: String(email || "").split("@")[0] || "Üye" };
+          put("accounts", accounts);
+        }
+        const a = accounts[key];
+        const u = { uid: a.uid, name: a.name, email, guest: false, isAdmin: true };
+        put("auth", u); ensureProfile(u); return u;
       },
       async register(name, email) {
-        const u = { uid: "uy-" + uid(), name, email, guest: false, isAdmin: true };
-        put("auth", u); return u;
+        const key = String(email || "").toLowerCase();
+        const accounts = raw("accounts", {});
+        const a = accounts[key] || { uid: "uy-" + uid(), name };
+        a.name = name || a.name;
+        accounts[key] = a;
+        put("accounts", accounts);
+        const u = { uid: a.uid, name: a.name, email, guest: false, isAdmin: true };
+        put("auth", u);
+        const p = ensureProfile(u);
+        const users = getUsers();
+        if (users[a.uid] && name) { users[a.uid].name = name; put("users", users); }
+        if (p && name) u.name = name;
+        return u;
       },
       async guest(name) {
         const u = { uid: "ms-" + uid(), name, guest: true, isAdmin: false };
-        put("auth", u); return u;
+        put("auth", u); ensureProfile(u); return u;
       },
       async logout() { del("auth"); },
 
@@ -129,13 +215,18 @@
       async createTopic({ catId, title, body }) {
         const u = currentUser();
         if (!u) throw new Error("Yazmak için giriş yapmalısın.");
+        const ban = activeBanOf(u.uid);
+        if (ban) throw new Error("Hesabın askıya alındı" + (ban.reason ? ": " + ban.reason : "."));
         const t = { id: uid(), catId, title, body, authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: Date.now(), lastReplyAt: Date.now(), replyCount: 0 };
         put("topics", [...raw("topics", []), t]);
+        bumpUser(u.uid, "topicCount", 1);
         return t.id;
       },
       async createReply(topicId, body) {
         const u = currentUser();
         if (!u) throw new Error("Yanıtlamak için giriş yapmalısın.");
+        const ban = activeBanOf(u.uid);
+        if (ban) throw new Error("Hesabın askıya alındı" + (ban.reason ? ": " + ban.reason : "."));
         const topics = raw("topics", []);
         const t = topics.find(x => x.id === topicId);
         if (!t) throw new Error("Konu bulunamadı.");
@@ -144,17 +235,70 @@
         t.replyCount = (t.replyCount || 0) + 1;
         t.lastReplyAt = Date.now();
         put("topics", topics);
+        bumpUser(u.uid, "replyCount", 1);
       },
       async deleteTopic(topicId) {
+        const topics = raw("topics", []);
+        const t = topics.find(x => x.id === topicId);
         del("replies." + topicId);
-        put("topics", raw("topics", []).filter(t => t.id !== topicId));
+        put("topics", topics.filter(x => x.id !== topicId));
+        if (t && t.authorUid) bumpUser(t.authorUid, "topicCount", -1);
       },
       async deleteReply(topicId, replyId) {
-        put("replies." + topicId, raw("replies." + topicId, []).filter(r => r.id !== replyId));
+        const list = raw("replies." + topicId, []);
+        const r = list.find(x => x.id === replyId);
+        put("replies." + topicId, list.filter(x => x.id !== replyId));
         const topics = raw("topics", []);
         const t = topics.find(x => x.id === topicId);
         if (t) { t.replyCount = Math.max(0, (t.replyCount || 1) - 1); put("topics", topics); }
+        if (r && r.authorUid) bumpUser(r.authorUid, "replyCount", -1);
       },
+
+      async getProfile(id) { return getUsers()[id] || null; },
+      async getProfiles(ids) {
+        const users = getUsers(), out = {};
+        (ids || []).forEach(id => { if (users[id]) out[id] = users[id]; });
+        return out;
+      },
+      async saveProfile(patch) {
+        const u = currentUser();
+        if (!u) throw new Error("Giriş yapmalısın.");
+        const users = getUsers();
+        const cur = users[u.uid] || ensureProfile(u);
+        const lim = { name: 40, bio: 400, avatar: 500, location: 60, website: 200, signature: 300 };
+        for (const k of Object.keys(lim)) {
+          if (patch[k] != null) cur[k] = String(patch[k]).trim().slice(0, lim[k]);
+        }
+        if (!cur.name || cur.name.length < 2) throw new Error("Görünen ad en az 2 karakter olmalı.");
+        cur.updatedAt = Date.now();
+        users[u.uid] = cur;
+        put("users", users);
+        u.name = cur.name;
+        put("auth", u);
+        return cur;
+      },
+      async listUsers() { return Object.values(getUsers()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); },
+      async getUserTopics(id) { return getTopics().filter(t => t.authorUid === id).slice(0, 40); },
+      async getBan(id) { return activeBanOf(id); },
+      async listBans() { return Object.entries(raw("bans", {})).map(([id, b]) => ({ id, uid: id, ...b })); },
+      async banUser(id, { reason, days } = {}) {
+        const cu = currentUser();
+        if (!cu || !cu.isAdmin) throw new Error("Yönetici yetkisi gerekli.");
+        if (id === cu.uid) throw new Error("Kendi hesabını banlayamazsın.");
+        const bans = raw("bans", {});
+        bans[id] = {
+          reason: String(reason || "").slice(0, 200),
+          until: days ? Date.now() + Number(days) * 86400000 : null,
+          byUid: cu.uid, byName: cu.name, createdAt: Date.now()
+        };
+        put("bans", bans);
+      },
+      async unbanUser(id) { const bans = raw("bans", {}); delete bans[id]; put("bans", bans); },
+      async listAdmins() {
+        const ids = ["demo-yonetim", ...Object.values(raw("accounts", {})).map(a => a.uid)];
+        return [...new Set(ids)];
+      },
+      async setAdmin() { throw new Error("Rol yönetimi yalnızca Firebase modunda çalışır."); },
 
       async saveCategory(cat) {
         const cats = raw("categories", []);
@@ -195,6 +339,32 @@
     const ms = v => v && typeof v.toMillis === "function" ? v.toMillis() : (v || null);
     const mapTopic = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt), lastReplyAt: ms(x.lastReplyAt) }; };
     const mapReply = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt) }; };
+    const mapUser = d => { const x = d.data(); return { id: d.id, ...x, createdAt: ms(x.createdAt), updatedAt: ms(x.updatedAt) }; };
+
+    const bump = (id, field, n) => {
+      if (!id) return;
+      F.updateDoc(F.doc(db, "users", id), { [field]: F.increment(n), updatedAt: F.serverTimestamp() })
+        .catch(e => console.warn("Sayaç güncellenemedi:", e.code || e.message));
+    };
+
+    async function ensureProfile() {
+      const u = auth.currentUser;
+      if (!u) return;
+      try {
+        const ref = F.doc(db, "users", u.uid);
+        if ((await F.getDoc(ref)).exists()) return;
+        let name = u.displayName || (u.isAnonymous ? localStorage.getItem("da.nickname") : "") || (u.email || "").split("@")[0] || "Üye";
+        name = String(name).trim().slice(0, 40);
+        if (name.length < 2) name = "Üye";
+        await F.setDoc(ref, {
+          uid: u.uid, name, bio: "", avatar: "", location: "", website: "", signature: "",
+          guest: !!u.isAnonymous, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp(),
+          topicCount: 0, replyCount: 0
+        });
+      } catch (e) {
+        console.warn("Profil oluşturulamadı:", e.code || e.message);
+      }
+    }
 
     const authUser = () => {
       const u = auth.currentUser;
@@ -210,7 +380,12 @@
         if (!auth.currentUser) return false;
         try { const d = await F.getDoc(F.doc(db, "admins", auth.currentUser.uid)); return d.exists(); } catch { return false; }
       },
-      onAuth(cb) { return Auth.onAuthStateChanged(auth, () => cb(authUser())); },
+      onAuth(cb) {
+        return Auth.onAuthStateChanged(auth, async () => {
+          if (auth.currentUser) await ensureProfile();
+          cb(authUser());
+        });
+      },
       async login(email, pw) { await Auth.signInWithEmailAndPassword(auth, email, pw); return authUser(); },
       async register(name, email, pw) {
         const cred = await Auth.createUserWithEmailAndPassword(auth, email, pw);
@@ -251,6 +426,7 @@
           catId, title, body, authorUid: u.uid, authorName: u.name, guest: !!u.guest,
           createdAt: F.serverTimestamp(), lastReplyAt: F.serverTimestamp(), replyCount: 0
         });
+        bump(u.uid, "topicCount", 1);
         return ref.id;
       },
       async createReply(topicId, body) {
@@ -259,8 +435,14 @@
           body, authorUid: u.uid, authorName: u.name, guest: !!u.guest, createdAt: F.serverTimestamp()
         });
         await F.updateDoc(F.doc(db, "topics", topicId), { replyCount: F.increment(1), lastReplyAt: F.serverTimestamp() });
+        bump(u.uid, "replyCount", 1);
       },
       async deleteTopic(topicId) {
+        let authorUid = "";
+        try {
+          const td = await F.getDoc(F.doc(db, "topics", topicId));
+          if (td.exists()) authorUid = td.data().authorUid || "";
+        } catch {}
         const rs = await F.getDocs(F.collection(db, "topics", topicId, "replies"));
         let batch = F.writeBatch(db), n = 0;
         for (const r of rs.docs) {
@@ -269,10 +451,93 @@
         }
         batch.delete(F.doc(db, "topics", topicId));
         await batch.commit();
+        bump(authorUid, "topicCount", -1);
       },
       async deleteReply(topicId, replyId) {
+        let authorUid = "";
+        try {
+          const rd = await F.getDoc(F.doc(db, "topics", topicId, "replies", replyId));
+          if (rd.exists()) authorUid = rd.data().authorUid || "";
+        } catch {}
         await F.deleteDoc(F.doc(db, "topics", topicId, "replies", replyId));
         try { await F.updateDoc(F.doc(db, "topics", topicId), { replyCount: F.increment(-1) }); } catch {}
+        bump(authorUid, "replyCount", -1);
+      },
+
+      async getProfile(id) {
+        try { const d = await F.getDoc(F.doc(db, "users", id)); return d.exists() ? mapUser(d) : null; }
+        catch { return null; }
+      },
+      async getProfiles(ids) {
+        const out = {}, list = [...new Set((ids || []).filter(Boolean))];
+        for (let i = 0; i < list.length; i += 10) {
+          const chunk = list.slice(i, i + 10);
+          if (!chunk.length) continue;
+          try {
+            const snap = await F.getDocs(F.query(F.collection(db, "users"), F.where(F.documentId(), "in", chunk)));
+            snap.docs.forEach(d => { out[d.id] = mapUser(d); });
+          } catch (e) { console.warn("Profiller okunamadı:", e.code || e.message); }
+        }
+        return out;
+      },
+      async saveProfile(patch) {
+        const u = auth.currentUser;
+        if (!u) throw new Error("Giriş yapmalısın.");
+        const lim = { name: 40, bio: 400, avatar: 500, location: 60, website: 200, signature: 300 };
+        const data = {};
+        for (const k of Object.keys(lim)) {
+          if (patch[k] != null) data[k] = String(patch[k]).trim().slice(0, lim[k]);
+        }
+        if (!data.name || data.name.length < 2) throw new Error("Görünen ad en az 2 karakter olmalı.");
+        data.updatedAt = F.serverTimestamp();
+        await F.setDoc(F.doc(db, "users", u.uid), data, { merge: true });
+        try { await Auth.updateProfile(u, { displayName: data.name }); } catch {}
+        return { id: u.uid, uid: u.uid, ...data };
+      },
+      async listUsers() {
+        try {
+          const snap = await F.getDocs(F.query(F.collection(db, "users"), F.limit(500)));
+          return snap.docs.map(mapUser).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        } catch (e) { console.warn("Üyeler okunamadı:", e.code || e.message); return []; }
+      },
+      async getUserTopics(id) {
+        try {
+          const snap = await F.getDocs(F.query(F.collection(db, "topics"), F.where("authorUid", "==", id), F.limit(40)));
+          return snap.docs.map(mapTopic).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        } catch { return []; }
+      },
+      async getBan(id) {
+        try {
+          const d = await F.getDoc(F.doc(db, "bans", id));
+          if (!d.exists()) return null;
+          return { id, uid: id, ...d.data(), until: ms(d.data().until), createdAt: ms(d.data().createdAt) };
+        } catch { return null; }
+      },
+      async listBans() {
+        try {
+          const snap = await F.getDocs(F.collection(db, "bans"));
+          return snap.docs.map(d => ({ id: d.id, uid: d.id, ...d.data(), until: ms(d.data().until), createdAt: ms(d.data().createdAt) }));
+        } catch (e) { console.warn("Banlar okunamadı:", e.code || e.message); return []; }
+      },
+      async banUser(id, { reason, days } = {}) {
+        const u = authUser();
+        if (!u) throw new Error("Giriş yapmalısın.");
+        if (id === u.uid) throw new Error("Kendi hesabını banlayamazsın.");
+        await F.setDoc(F.doc(db, "bans", id), {
+          reason: String(reason || "").trim().slice(0, 200),
+          until: days ? F.Timestamp.fromMillis(Date.now() + Number(days) * 86400000) : null,
+          byUid: u.uid, byName: u.name, createdAt: F.serverTimestamp()
+        });
+      },
+      async unbanUser(id) { await F.deleteDoc(F.doc(db, "bans", id)); },
+      async listAdmins() {
+        try { const snap = await F.getDocs(F.collection(db, "admins")); return snap.docs.map(d => d.id); }
+        catch { return []; }
+      },
+      async setAdmin(id, on) {
+        if (!auth.currentUser) throw new Error("Giriş yapmalısın.");
+        if (on) await F.setDoc(F.doc(db, "admins", id), { createdAt: F.serverTimestamp() }, { merge: true });
+        else await F.deleteDoc(F.doc(db, "admins", id));
       },
 
       async saveCategory(cat) {
@@ -311,13 +576,20 @@
     const cfg = await loadConfig();
     if (configured(cfg)) {
       try { return await firebaseBackend(cfg); }
-      catch (e) { console.error("Firebase başlatılamadı, demo moda geçildi:", e); }
+      catch (e) {
+        console.error("Firebase başlatılamadı, demo moda geçildi:", e);
+        const b = demoBackend();
+        b.initError = authErrMsg(e);
+        return b;
+      }
     }
-    return demoBackend();
+    const b = demoBackend();
+    if (cfg && (cfg.apiKey || cfg.projectId || cfg.appId)) b.configIncomplete = true;
+    return b;
   }
 
   window.DA = {
-    helpers: { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, uid },
+    helpers: { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, uid, httpUrl, imgSrc, authErrMsg },
     defaults: { categories: DEFAULT_CATEGORIES, pages: DEFAULT_PAGE, welcome: DEFAULT_WELCOME, site: DEFAULT_SITE },
     loadConfig, configured, createBackend
   };

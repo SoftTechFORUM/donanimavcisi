@@ -8,6 +8,13 @@ service cloud.firestore {
     function isAdmin() {
       return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
+    // Süresi henüz dolmamış bir ban kaydı varsa yazma engellenir
+    function banned() {
+      let ban = /databases/$(database)/documents/bans/$(request.auth.uid);
+      return signedIn()
+        && exists(ban)
+        && (get(ban).data.until == null || get(ban).data.until > request.time);
+    }
 
     // Site ayarları, bölümler, sayfalar: herkes okur, yalnızca yönetici yazar
     match /config/site {
@@ -23,16 +30,42 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Yönetici listesi: kişi yalnızca kendi belgesini okuyabilir (panel kontrolü),
-    // yazma yalnızca Firebase Console üzerinden yapılır.
+    // Üye profilleri: herkes okur; kişi yalnızca kendi profilini düzenler
+    match /users/{uid} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 40;
+      allow update: if isAdmin()
+        || (signedIn()
+            && request.auth.uid == uid
+            && request.resource.data.name is string
+            && request.resource.data.name.size() >= 2
+            && request.resource.data.name.size() <= 40
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['name', 'bio', 'avatar', 'location', 'website', 'signature', 'updatedAt', 'topicCount', 'replyCount']));
+      allow delete: if isAdmin();
+    }
+
+    // Ban kayıtları: kendi banını ve (yönetici) tümünü okur; yalnızca yönetici yazar
+    match /bans/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow write: if isAdmin();
+    }
+
+    // Yönetici listesi: herkes okur (rozetler için), yalnızca yönetici düzenler.
+    // İlk yönetici Firebase Console üzerinden eklenir (Console kuralları atlar).
     match /admins/{uid} {
-      allow get: if signedIn() && request.auth.uid == uid;
-      allow list, write: if false;
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     match /topics/{id} {
       allow read: if true;
       allow create: if signedIn()
+        && !banned()
         && request.resource.data.authorUid == request.auth.uid
         && request.resource.data.title is string
         && request.resource.data.title.size() >= 3
@@ -50,6 +83,7 @@ service cloud.firestore {
       match /replies/{replyId} {
         allow read: if true;
         allow create: if signedIn()
+          && !banned()
           && request.resource.data.authorUid == request.auth.uid
           && request.resource.data.body is string
           && request.resource.data.body.size() >= 1

@@ -1,23 +1,32 @@
 "use strict";
 /* DonanımAvcısı — forum ön yüzü */
-const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt } = DA.helpers;
+const { esc, mdToHtml, avatarColor, initials, timeAgo, fullDate, nfmt, httpUrl, imgSrc } = DA.helpers;
 
 const app = document.getElementById("app");
 const qInput = document.getElementById("q");
 const authbox = document.getElementById("authbox");
 const modal = document.getElementById("modal");
+const banners = document.getElementById("banners");
 
 const SITE = { ...DA.defaults.site };
 
 let backend = null;
 const state = {
   user: null,
+  profile: null,
+  ban: null,
   isAdmin: false,
+  admins: [],
   mode: "demo",
+  initError: "",
+  configIncomplete: false,
   cats: [],
   topics: [],
   topic: null,
   replies: [],
+  profiles: {},
+  members: [],
+  memberCount: 0,
   authTab: "login",
   authErr: "",
   pendingNew: null,
@@ -34,10 +43,43 @@ const catName = id => (state.cats.find(c => c.id === id) || {}).name || "Bilinme
 const topicsByCat = id => state.topics.filter(t => t.catId === id);
 const sumReplies = list => list.reduce((a, t) => a + (t.replyCount || 0), 0);
 const totalReplies = () => sumReplies(state.topics);
-const avatar = name => `<span class="avatar" style="--c:${avatarColor(name)}">${esc(initials(name))}</span>`;
+const banActive = b => !!b && (!b.until || Number(b.until) > Date.now());
+const isBanned = () => banActive(state.ban);
+const myProfile = () => state.profile || (state.user ? { name: state.user.name, avatar: "" } : null);
+const profileOf = uid => state.profiles[uid] || null;
+const isAdminUid = uid => !!(uid && state.admins.includes(uid));
+
+const avatar = (name, url) => {
+  const src = imgSrc(url);
+  return `<span class="avatar" style="--c:${avatarColor(name)}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${esc(initials(name))}</span>`;
+};
+const roleInfo = (uid, guest) => {
+  if (isAdminUid(uid)) return { label: "Yönetici", cls: " admin" };
+  if (guest) return { label: "Misafir", cls: " guest" };
+  return { label: "Üye", cls: "" };
+};
+const authorLink = (uid, name) => uid
+  ? `<a class="author-link" href="#/uye/${encodeURIComponent(uid)}">${esc(name)}</a>`
+  : esc(name);
+const msgSide = (uid, name, guest, date, fallbackName) => {
+  const p = profileOf(uid) || {};
+  const shown = p.name || name || fallbackName || "Üye";
+  const role = roleInfo(uid, guest || p.guest);
+  return `<aside class="msg-side">
+    ${avatar(shown, p.avatar)}
+    <b>${authorLink(uid, shown)}</b>
+    <span class="role${role.cls}">${role.label}</span>
+    <small class="msg-date">${fullDate(date)}</small>
+  </aside>`;
+};
+const sigHtml = uid => {
+  const p = profileOf(uid) || {};
+  return p.signature ? `<div class="sig">${mdToHtml(p.signature)}</div>` : "";
+};
 const emptyBox = text => `<p class="empty">${esc(text)}</p>`;
 const notFound = msg => `<div class="page-card"><p class="empty">${esc(msg)} <a href="#/" style="color:var(--link)">Ana sayfaya dön</a></p></div>`;
 const crumbs = parts => `<div class="crumb"><a href="#/">Forum</a>${parts.map(p => `<span>›</span>${p}`).join("")}</div>`;
+const joinDate = ts => ts ? new Date(Number(ts)).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" }) : "—";
 
 function toast(msg, err = false) {
   const t = document.getElementById("toast");
@@ -45,6 +87,18 @@ function toast(msg, err = false) {
   t.className = "toast show" + (err ? " err" : "");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.className = "toast"; }, 3800);
+}
+
+async function ensureProfiles(uids) {
+  const list = [...new Set((uids || []).filter(Boolean))];
+  const missing = list.filter(u => !state.profiles[u]);
+  if (!missing.length) return false;
+  try {
+    const map = await backend.getProfiles(missing);
+    Object.assign(state.profiles, map || {});
+    if (state.user && state.profile) state.profiles[state.user.uid] = state.profile;
+    return true;
+  } catch { return false; }
 }
 
 function applySite() {
@@ -71,6 +125,8 @@ function renderFoot() {
   foot.innerHTML = `<div class="row">
     <span><b>${esc(SITE.title)}</b> — herkesin paylaştığı teknoloji topluluğu</span>
     <span class="grow"></span>
+    <a href="#/uyeler">Üyeler</a>
+    ${state.user ? `<a href="#/ayarlar">Hesabım</a>` : ""}
     ${state.isAdmin ? `<a href="admin.html">Yönetim paneli</a>` : `<a href="admin.html">Yönetim</a>`}
     <span>© ${new Date().getFullYear()}</span>
   </div>`;
@@ -81,8 +137,9 @@ function renderAuthBox() {
     authbox.innerHTML = `<button class="btn ghost sm" data-act="open-auth">Giriş / Kayıt</button>`;
     return;
   }
-  const role = state.user.guest ? "Misafir" : "Üye";
-  authbox.innerHTML = `<div class="userchip">${avatar(state.user.name)}<span><b>${esc(state.user.name)}</b><small>${role}${state.isAdmin ? " · Yönetici" : ""}</small></span></div>` +
+  const p = myProfile();
+  const role = isBanned() ? "Banlı" : state.isAdmin ? "Yönetici" : state.user.guest ? "Misafir" : "Üye";
+  authbox.innerHTML = `<a class="userchip" href="#/uye/${encodeURIComponent(state.user.uid)}" title="Profilim">${avatar(p.name, p.avatar)}<span><b>${esc(p.name)}</b><small>${role}</small></span></a>` +
     `<button class="btn ghost sm" data-act="logout">Çıkış</button>`;
 }
 
@@ -96,16 +153,39 @@ async function boot() {
     return;
   }
   state.mode = backend.mode;
+  state.initError = backend.initError || "";
+  state.configIncomplete = !!backend.configIncomplete;
+  renderBanners();
 
   backend.watchConfig(c => { Object.assign(SITE, c || {}); applySite(); });
   backend.watchCategories(list => { state.cats = list || []; refresh("cats"); });
   backend.watchTopics(list => { state.topics = list || []; refresh("topics"); });
+  backend.listUsers()
+    .then(list => {
+      state.memberCount = (list || []).length;
+      if (ready && currentView.name === "home") renderHome();
+    })
+    .catch(() => {});
+
   backend.onAuth(async u => {
     state.user = u;
+    state.profile = null;
+    state.ban = null;
     state.isAdmin = false;
+    state.profiles = {};
     renderAuthBox();
-    if (u) state.isAdmin = await backend.isAdmin();
+    if (u) {
+      try { state.profile = await backend.getProfile(u.uid); } catch {}
+      if (state.profile) state.profiles[u.uid] = state.profile;
+      try {
+        const ban = await backend.getBan(u.uid);
+        state.ban = banActive(ban) ? ban : null;
+      } catch { state.ban = null; }
+      try { state.isAdmin = await backend.isAdmin(); } catch {}
+    }
+    try { state.admins = (await backend.listAdmins()) || []; } catch { state.admins = []; }
     renderAuthBox();
+    renderBanners();
     renderFoot();
     refresh("auth");
   });
@@ -134,6 +214,13 @@ function route(scroll) {
   if (seg === "kategori") { currentView = { name: "category", id: parts[1] }; return renderCategory(parts[1]); }
   if (seg === "konu") { currentView = { name: "topic", id: parts[1] }; return renderTopic(parts[1]); }
   if (seg === "yeni") { currentView = { name: "new", catId: parts[1] || "" }; return renderNew(parts[1] || ""); }
+  if (seg === "uyeler") {
+    document.querySelector('#nav a[data-nav="uyeler"]')?.classList.add("on");
+    currentView = { name: "members" };
+    return renderMembers();
+  }
+  if (seg === "uye") { currentView = { name: "profile", uid: parts[1] || "" }; return renderProfile(parts[1] || ""); }
+  if (seg === "ayarlar") { currentView = { name: "settings" }; return renderSettings(); }
   if (seg === "sayfa") {
     document.querySelector('#nav a[data-nav="teknoloji"]')?.classList.add("on");
     currentView = { name: "page", slug: parts[1] || "teknoloji" };
@@ -149,6 +236,7 @@ function refresh(kind) {
   const v = currentView.name;
   if (v === "topic" && (kind === "topics" || kind === "cats")) return;
   if (v === "new" && kind === "topics") return;
+  if (v === "members" && kind === "members") return;
   renderCurrent();
 }
 
@@ -157,6 +245,9 @@ function renderCurrent() {
     case "category": return renderCategory(currentView.id);
     case "topic": return renderTopic(currentView.id, true);
     case "new": return renderNew(currentView.catId);
+    case "members": return renderMembers();
+    case "profile": return renderProfile(currentView.uid);
+    case "settings": return renderSettings();
     case "page": return renderPageView(currentView.slug);
     case "search": return renderSearch(currentView.term);
     default: return renderHome();
@@ -164,15 +255,40 @@ function renderCurrent() {
 }
 
 /* ==================== görünümler ==================== */
-const topicRow = t => `<a class="topic-row" href="#/konu/${encodeURIComponent(t.id)}">
-  ${avatar(t.authorName)}
-  <span class="topic-main"><b>${esc(t.title)}</b><small>${esc(catName(t.catId))} · ${esc(t.authorName)} · ${timeAgo(t.createdAt)}</small></span>
-  <span class="topic-stats"><span class="n"><b>${nfmt(t.replyCount)}</b>yanıt</span><span class="when">${timeAgo(t.lastReplyAt)}</span></span>
-</a>`;
+const topicRow = t => {
+  const p = state.profiles[t.authorUid] || {};
+  const name = p.name || t.authorName;
+  return `<a class="topic-row" href="#/konu/${encodeURIComponent(t.id)}">
+    ${avatar(name, p.avatar)}
+    <span class="topic-main"><b>${esc(t.title)}</b><small>${esc(catName(t.catId))} · ${esc(name)} · ${timeAgo(t.createdAt)}</small></span>
+    <span class="topic-stats"><span class="n"><b>${nfmt(t.replyCount)}</b>yanıt</span><span class="when">${timeAgo(t.lastReplyAt)}</span></span>
+  </a>`;
+};
 
 function demoBanner() {
   if (state.mode !== "demo") return "";
-  return `<div class="demo-banner"><span>⚙️</span><div><b>Demo modu:</b> Firebase henüz bağlanmadı; konular yalnızca bu tarayıcıda saklanıyor. Gerçek paylaşım için <code>firebase-config.json</code> dosyasını doldur (README'de adımlar var).</div></div>`;
+  if (state.initError) {
+    return `<div class="demo-banner err-banner"><span>⚠</span><div><b>Firebase başlatılamadı:</b> ${esc(state.initError)}</div></div>`;
+  }
+  if (state.configIncomplete) {
+    return `<div class="demo-banner"><span>⚙</span><div><b>firebase-config.json eksik:</b> <code>apiKey</code>, <code>projectId</code> ve <code>appId</code> alanlarının üçünü de doldur. Adımlar: README → Firebase kurulumu.</div></div>`;
+  }
+  return `<div class="demo-banner"><span>⚙</span><div><b>Demo modu:</b> Firebase henüz bağlanmadı; konular yalnızca bu tarayıcıda saklanıyor. Gerçek paylaşım için <code>firebase-config.json</code> dosyasını doldur (README'de adımlar var).</div></div>`;
+}
+
+function banBanner() {
+  if (!isBanned()) return "";
+  const until = state.ban.until ? fullDate(state.ban.until) : "süresiz";
+  return `<div class="demo-banner ban-banner"><div>
+    <b>Hesabın askıya alındı.</b>
+    ${state.ban.reason ? "Sebep: " + esc(state.ban.reason) + ". " : ""}
+    Bitiş: ${esc(until)}. Bu süre boyunca konu açamaz ve yanıt yazamazsın.
+  </div></div>`;
+}
+
+function renderBanners() {
+  if (!banners) return;
+  banners.innerHTML = demoBanner() + banBanner();
 }
 
 function renderHome() {
@@ -203,9 +319,9 @@ function renderHome() {
       <div><b>${nfmt(state.topics.length)}</b><span>konu</span></div>
       <div><b>${nfmt(totalReplies())}</b><span>mesaj</span></div>
       <div><b>${nfmt(cats.length)}</b><span>bölüm</span></div>
+      <div><b>${nfmt(state.memberCount)}</b><span>üye</span></div>
     </div>
   </section>
-  ${demoBanner()}
   <section class="block">
     <div class="block-head"><h2>Bölümler</h2><span style="font-size:.78rem;color:var(--muted)">${nfmt(cats.length)} bölüm</span></div>
     ${catCards || emptyBox("Henüz bölüm yok. Yönetici panelinden bölüm ekleyin.")}
@@ -243,30 +359,32 @@ async function renderTopic(id, reuse = false) {
       replyTopicId = id;
       state.replies = [];
       replyUnsub = backend.watchReplies(id, list => {
+        if (replyTopicId !== id) return;
         state.replies = list || [];
-        if (currentView.name === "topic" && currentView.id === id) updateReplyList();
+        ensureProfiles(state.replies.map(r => r.authorUid)).then(() => {
+          if (currentView.name === "topic" && currentView.id === id) updateReplyList();
+        });
       });
     }
   }
   const t = state.topic;
   if (!t) return;
 
+  await ensureProfiles([t.authorUid, ...state.replies.map(r => r.authorUid)]);
+  if (currentView.name !== "topic" || currentView.id !== id) return;
+
   app.innerHTML = `${crumbs([`<a href="#/kategori/${encodeURIComponent(t.catId)}">${esc(catName(t.catId))}</a>`, esc(t.title)])}
   <div class="page-head">
     <div><h1 style="font-size:1.35rem">${esc(t.title)}</h1>
-      <div class="sub">${esc(t.authorName)} · ${timeAgo(t.createdAt)} · <span id="replyCount">${nfmt(t.replyCount)}</span> yanıt</div></div>
+      <div class="sub">${authorLink(t.authorUid, (profileOf(t.authorUid) || {}).name || t.authorName)} · ${timeAgo(t.createdAt)} · <span id="replyCount">${nfmt(t.replyCount)}</span> yanıt</div></div>
     ${state.isAdmin ? `<button class="btn danger sm" data-act="del-topic" data-id="${esc(t.id)}">Konuyu sil</button>` : ""}
   </div>
   <article class="msg">
-    <aside class="msg-side">
-      ${avatar(t.authorName)}
-      <b>${esc(t.authorName)}</b>
-      <span class="role${t.guest ? " guest" : ""}">${t.guest ? "Misafir" : "Üye"}</span>
-      <small style="color:var(--muted2);font-size:.72rem">${fullDate(t.createdAt)}</small>
-    </aside>
+    ${msgSide(t.authorUid, t.authorName, t.guest, t.createdAt)}
     <div class="msg-body">
       <div class="msg-meta"><span>${fullDate(t.createdAt)}</span><span class="floor">#1</span></div>
       <div class="prose">${mdToHtml(t.body)}</div>
+      ${sigHtml(t.authorUid)}
     </div>
   </article>
   <div id="replyList">${repliesHtml()}</div>
@@ -278,22 +396,18 @@ async function renderTopic(id, reuse = false) {
 function repliesHtml() {
   if (!state.replies.length) return `<p class="empty" style="padding:1.2rem">Henüz yanıt yok. İlk yanıtı sen yaz.</p>`;
   return state.replies.map((r, i) => `<article class="msg">
-    <aside class="msg-side">
-      ${avatar(r.authorName)}
-      <b>${esc(r.authorName)}</b>
-      <span class="role${r.guest ? " guest" : ""}">${r.guest ? "Misafir" : "Üye"}</span>
-      <small style="color:var(--muted2);font-size:.72rem">${fullDate(r.createdAt)}</small>
-    </aside>
+    ${msgSide(r.authorUid, r.authorName, r.guest, r.createdAt)}
     <div class="msg-body">
       <div class="msg-meta">
         <span>${fullDate(r.createdAt)}</span>
         <span>
-          ${state.user ? `<button class="msg-del" data-act="quote" data-id="${esc(r.id)}">Alıntıla</button>` : ""}
+          ${state.user && !isBanned() ? `<button class="msg-del" data-act="quote" data-id="${esc(r.id)}">Alıntıla</button>` : ""}
           ${state.isAdmin ? `<button class="msg-del" data-act="del-reply" data-id="${esc(r.id)}">Sil</button>` : ""}
           <span class="floor" style="margin-left:.6rem">#${i + 2}</span>
         </span>
       </div>
       <div class="prose">${mdToHtml(r.body)}</div>
+      ${sigHtml(r.authorUid)}
     </div>
   </article>`).join("");
 }
@@ -301,8 +415,9 @@ function repliesHtml() {
 function updateReplyList() {
   const box = document.getElementById("replyList");
   if (box) box.innerHTML = repliesHtml();
+  if (state.topic) state.topic.replyCount = state.replies.length;
   const count = document.getElementById("replyCount");
-  if (count && state.topic) count.textContent = nfmt(state.topic.replyCount);
+  if (count) count.textContent = nfmt(state.replies.length);
 }
 
 function composerHtml(t) {
@@ -313,11 +428,17 @@ function composerHtml(t) {
       <button class="btn primary" data-act="open-auth">Giriş yap / Misafir</button>
     </div>`;
   }
+  if (isBanned()) {
+    return `<div class="composer login-cta ban-cta">
+      <h3>Yanıt yazma kapalı</h3>
+      <p>Hesabın askıya alındı${state.ban.reason ? ": " + esc(state.ban.reason) : "."} Banın kaldırılması için bir yöneticiyle iletişime geç.</p>
+    </div>`;
+  }
   const val = state.draft.replyTopic === t.id ? state.draft.reply : "";
   return `<form class="composer" id="replyForm">
     <h3>Yanıt yaz</h3>
     <textarea id="replyBody" placeholder="Yanıtını buraya yaz... (Markdown destekli)">${esc(val)}</textarea>
-    <div class="row"><span class="hint">${esc(state.user.name)} olarak yazıyorsun · Markdown desteklenir</span>
+    <div class="row"><span class="hint">${esc((myProfile() || {}).name || state.user.name)} olarak yazıyorsun · Markdown desteklenir</span>
       <button class="btn primary" type="submit">Yanıtla</button></div>
   </form>`;
 }
@@ -353,6 +474,13 @@ function renderNew(catId) {
     renderFoot();
     return;
   }
+  if (isBanned()) {
+    app.innerHTML = `<div class="page-card login-cta ban-cta"><h1 style="font-size:1.3rem">Konu açma kapalı</h1>
+      <p>Hesabın askıya alındı${state.ban.reason ? ": " + esc(state.ban.reason) : "."} Banın kaldırılması için bir yöneticiyle iletişime geç.</p>
+      <a class="btn ghost" href="#/uyeler">Üyelere göz at</a></div>`;
+    renderFoot();
+    return;
+  }
   if (!state.cats.length) {
     app.innerHTML = notFound("Henüz bölüm yok. Yönetici panelinden bir bölüm eklenmeli.");
     renderFoot();
@@ -371,7 +499,7 @@ function renderNew(catId) {
       <div class="field"><label for="ntBody">Mesaj</label>
         <textarea id="ntBody" placeholder="Konunun detayını yaz... (Markdown destekli)">${esc(state.draft.body)}</textarea></div>
       <div class="row" style="display:flex;justify-content:space-between;align-items:center;gap:.8rem;flex-wrap:wrap">
-        <span class="hint" style="font-size:.78rem;color:var(--muted2)">${esc(state.user.name)} olarak paylaşılacak</span>
+        <span class="hint" style="font-size:.78rem;color:var(--muted2)">${esc((myProfile() || {}).name || state.user.name)} olarak paylaşılacak</span>
         <button class="btn primary" type="submit">Konuyu yayınla</button>
       </div>
     </form>
@@ -412,6 +540,177 @@ function bindNewForm() {
   });
 }
 
+/* ==================== üyeler ==================== */
+function memberCards(users) {
+  if (!users.length) return emptyBox("Üye bulunamadı.");
+  return users.map(u => {
+    const role = roleInfo(u.uid, u.guest);
+    return `<a class="member-card" href="#/uye/${encodeURIComponent(u.uid)}">
+      ${avatar(u.name, u.avatar)}
+      <span class="member-main">
+        <b>${esc(u.name)}</b>
+        <small>${role.label} · ${esc(joinDate(u.createdAt))}</small>
+        ${u.bio ? `<span class="member-bio">${esc(u.bio)}</span>` : ""}
+      </span>
+      <span class="member-stats">
+        <span><b>${nfmt(u.topicCount)}</b><small>konu</small></span>
+        <span><b>${nfmt(u.replyCount)}</b><small>mesaj</small></span>
+      </span>
+    </a>`;
+  }).join("");
+}
+
+async function renderMembers() {
+  app.innerHTML = `<p class="skeleton">Üyeler yükleniyor…</p>`;
+  let users = [];
+  try { users = await backend.listUsers(); } catch {}
+  if (currentView.name !== "members") return;
+  state.members = users || [];
+  state.memberCount = state.members.length;
+  app.innerHTML = `${crumbs(["Üyeler"])}
+  <div class="page-head">
+    <div><h1>Üyeler</h1><div class="sub">${nfmt(state.members.length)} kayıtlı üye · ${nfmt(state.members.filter(u => u.guest).length)} misafir</div></div>
+    <div class="search" style="flex:0 1 16rem"><input id="memberSearch" placeholder="Üye ara..." autocomplete="off"></div>
+  </div>
+  <section class="member-grid" id="memberGrid">${memberCards(state.members)}</section>`;
+  const search = document.getElementById("memberSearch");
+  search.addEventListener("input", () => {
+    const q = search.value.trim().toLowerCase();
+    const list = q
+      ? state.members.filter(u => (u.name || "").toLowerCase().includes(q) || (u.uid || "").toLowerCase().includes(q))
+      : state.members;
+    document.getElementById("memberGrid").innerHTML = memberCards(list);
+  });
+  renderFoot();
+}
+
+async function renderProfile(id) {
+  app.innerHTML = `<p class="skeleton">Profil yükleniyor…</p>`;
+  let p = null, topics = [];
+  try { p = await backend.getProfile(id); } catch {}
+  try { topics = (await backend.getUserTopics(id)) || []; } catch {}
+  if (currentView.name !== "profile" || currentView.uid !== id) return;
+  if (!p) {
+    app.innerHTML = `${crumbs([`<a href="#/uyeler">Üyeler</a>`, "Profil"])}${notFound("Üye bulunamadı.")}`;
+    renderFoot();
+    return;
+  }
+  state.profiles[id] = p;
+  const role = roleInfo(id, p.guest);
+  const selfBan = state.user && state.user.uid === id && isBanned();
+  const website = httpUrl(p.website);
+  const isSelf = state.user && state.user.uid === id;
+  app.innerHTML = `${crumbs([`<a href="#/uyeler">Üyeler</a>`, esc(p.name)])}
+  <div class="profile-head page-card">
+    <div class="profile-avatar">${avatar(p.name, p.avatar)}</div>
+    <div class="profile-main">
+      <h1>${esc(p.name)} <span class="badge${role.cls}">${role.label}</span>${selfBan ? `<span class="badge banned">Banlı</span>` : ""}</h1>
+      <div class="profile-meta">
+        <span>Katılım: ${esc(joinDate(p.createdAt))}</span>
+        ${p.location ? `<span>Konum: ${esc(p.location)}</span>` : ""}
+        ${website ? `<a href="${esc(website)}" target="_blank" rel="noopener noreferrer">${esc(website.replace(/^https?:\/\//i, ""))}</a>` : ""}
+      </div>
+      <p class="profile-bio${p.bio ? "" : " muted"}">${p.bio ? esc(p.bio) : "Henüz bir biyografi eklenmemiş."}</p>
+      <div class="profile-stats">
+        <div><b>${nfmt(p.topicCount)}</b><span>konu</span></div>
+        <div><b>${nfmt(p.replyCount)}</b><span>mesaj</span></div>
+      </div>
+      ${isSelf ? `<div class="profile-actions"><a class="btn primary sm" href="#/ayarlar">Profili düzenle</a></div>` : ""}
+      ${selfBan ? `<p class="ban-inline">Hesabın askıya alındı${state.ban.reason ? ": " + esc(state.ban.reason) : "."} Bitiş: ${esc(state.ban.until ? fullDate(state.ban.until) : "süresiz")}.</p>` : ""}
+    </div>
+  </div>
+  ${p.signature ? `<div class="page-card sig-card"><h3>İmza</h3><div class="prose">${mdToHtml(p.signature)}</div></div>` : ""}
+  <section class="block">
+    <div class="block-head"><h2>${esc(p.name)} kullanıcısının konuları</h2><span class="sub-count">${nfmt(topics.length)} konu</span></div>
+    ${topics.map(topicRow).join("") || emptyBox("Henüz konu açmamış.")}
+  </section>`;
+  renderFoot();
+}
+
+/* ==================== hesap ayarları ==================== */
+function renderSettings() {
+  if (!state.user) {
+    app.innerHTML = `<div class="page-card login-cta"><h1 style="font-size:1.3rem">Hesap ayarları</h1><p>Profili düzenlemek için giriş yap.</p><button class="btn primary" data-act="open-auth">Giriş yap / Kayıt ol</button></div>`;
+    renderFoot();
+    return;
+  }
+  const p = myProfile();
+  app.innerHTML = `${crumbs(["Hesap ayarları"])}
+  <div class="page-head"><div><h1>Hesap ayarları</h1><div class="sub">Görünen ad, avatar, biyografi ve imza</div></div></div>
+  <div class="settings-grid">
+    <div class="page-card">
+      <form class="form" id="profileForm">
+        <div class="settings-preview">
+          <span id="avPrev">${avatar(p.name, p.avatar)}</span>
+          <span class="hint">Avatar, bağlantı (URL) ile eklenir. Dosya yükleme yoktur.</span>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label for="pName">Görünen ad *</label><input id="pName" maxlength="40" value="${esc(p.name || "")}" required></div>
+          <div class="field"><label for="pAvatar">Avatar bağlantısı</label><input id="pAvatar" maxlength="500" value="${esc(p.avatar || "")}" placeholder="https://.../avatar.png"></div>
+        </div>
+        <div class="field"><label for="pBio">Biyografi</label><textarea id="pBio" maxlength="400" style="min-height:6rem" placeholder="Kendinden kısaca bahset">${esc(p.bio || "")}</textarea></div>
+        <div class="form-grid">
+          <div class="field"><label for="pLocation">Konum</label><input id="pLocation" maxlength="60" value="${esc(p.location || "")}" placeholder="İstanbul, Türkiye"></div>
+          <div class="field"><label for="pWebsite">Web sitesi</label><input id="pWebsite" maxlength="200" value="${esc(p.website || "")}" placeholder="https://ornek.com"></div>
+        </div>
+        <div class="field"><label for="pSignature">İmza (mesajlarının altında görünür)</label><textarea id="pSignature" maxlength="300" style="min-height:5rem" placeholder="Kısa bir imza; Markdown desteklenir">${esc(p.signature || "")}</textarea></div>
+        <div class="row" style="display:flex;gap:.5rem;flex-wrap:wrap">
+          <button class="btn primary" type="submit">Kaydet</button>
+          <a class="btn ghost" href="#/uye/${encodeURIComponent(state.user.uid)}">Profili gör</a>
+        </div>
+      </form>
+    </div>
+    <div class="page-card account-card">
+      <h2>Hesap</h2>
+      <div class="account-row"><span>Ad</span><b>${esc(p.name)}</b></div>
+      <div class="account-row"><span>Tür</span><b>${state.isAdmin ? "Yönetici" : state.user.guest ? "Misafir" : "Üye"}</b></div>
+      ${state.user.email ? `<div class="account-row"><span>E-posta</span><b>${esc(state.user.email)}</b></div>` : ""}
+      <div class="account-row"><span>UID</span><code class="uid">${esc(state.user.uid)}</code></div>
+      <div style="margin-top:.7rem"><button class="btn sm" id="copyUid">UID'yi kopyala</button></div>
+      ${state.user.guest ? `<p class="hint" style="margin-top:.9rem">Misafir hesabın bu tarayıcıya bağlıdır. Kalıcı bir hesap için e-posta ile kayıt ol.</p>` : ""}
+      ${isBanned() ? `<p class="ban-inline">Hesabın askıya alındı${state.ban.reason ? ": " + esc(state.ban.reason) : "."} Bitiş: ${esc(state.ban.until ? fullDate(state.ban.until) : "süresiz")}.</p>` : ""}
+    </div>
+  </div>`;
+  renderFoot();
+
+  const nameI = document.getElementById("pName");
+  const avI = document.getElementById("pAvatar");
+  const refreshAv = () => { document.getElementById("avPrev").innerHTML = avatar(nameI.value.trim() || "?", avI.value.trim()); };
+  nameI.addEventListener("input", refreshAv);
+  avI.addEventListener("input", refreshAv);
+
+  document.getElementById("copyUid").onclick = async () => {
+    try { await navigator.clipboard.writeText(state.user.uid); toast("UID kopyalandı."); }
+    catch { toast("Kopyalanamadı; metni elle seçebilirsin.", true); }
+  };
+
+  document.getElementById("profileForm").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const name = nameI.value.trim();
+    if (name.length < 2) return toast("Görünen ad en az 2 karakter olmalı.", true);
+    let website = document.getElementById("pWebsite").value.trim();
+    if (website && !/^https?:\/\//i.test(website)) website = "https://" + website;
+    if (website && !httpUrl(website)) return toast("Web sitesi geçerli bir adres olmalı.", true);
+    const patch = {
+      name, avatar: avI.value.trim(), bio: document.getElementById("pBio").value.trim(),
+      location: document.getElementById("pLocation").value.trim(), website,
+      signature: document.getElementById("pSignature").value.trim()
+    };
+    const btn = ev.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      await backend.saveProfile(patch);
+      state.profile = { ...(state.profile || {}), ...patch, updatedAt: Date.now() };
+      state.user.name = name;
+      state.profiles[state.user.uid] = state.profile;
+      renderAuthBox();
+      toast("Profil güncellendi.");
+    } catch (e) {
+      toast(e.message || "Profil kaydedilemedi.", true);
+    } finally { btn.disabled = false; }
+  });
+}
+
 async function renderPageView(slug) {
   app.innerHTML = `<p class="skeleton">Sayfa yükleniyor…</p>`;
   let p = null;
@@ -443,20 +742,7 @@ function renderSearch(term) {
 }
 
 /* ==================== giriş / kayıt / misafir ==================== */
-const authErrMsg = e => {
-  const map = {
-    "auth/invalid-email": "E-posta adresi geçersiz.",
-    "auth/user-not-found": "Bu e-posta ile kayıtlı hesap yok.",
-    "auth/wrong-password": "Şifre hatalı.",
-    "auth/invalid-credential": "E-posta veya şifre hatalı.",
-    "auth/email-already-in-use": "Bu e-posta zaten kayıtlı. Giriş yapmayı dene.",
-    "auth/weak-password": "Şifre en az 6 karakter olmalı.",
-    "auth/operation-not-allowed": "Bu giriş yöntemi Firebase'de etkin değil (Authentication → Sign-in method).",
-    "auth/too-many-requests": "Çok fazla deneme yapıldı; biraz sonra tekrar dene.",
-    "auth/network-request-failed": "Ağ hatası. İnternet bağlantını kontrol et."
-  };
-  return map[e && e.code] || (e && e.message) || "Bir hata oluştu.";
-};
+const authErrMsg = e => DA.helpers.authErrMsg(e);
 
 function openAuth(tab) {
   state.authTab = tab || "login";
@@ -484,7 +770,7 @@ function renderModal() {
       <button type="button" data-tab="guest" class="${t === "guest" ? "on" : ""}">Misafir</button>
     </div>
     <form class="form" id="authForm">
-      ${t !== "login" ? `<div class="field"><label>${t === "guest" ? "Takma ad" : "Kullanıcı adı"}</label><input id="aName" maxlength="24" placeholder="Görünecek ad" required></div>` : ""}
+      ${t !== "login" ? `<div class="field"><label>${t === "guest" ? "Takma ad" : "Kullanıcı adı"}</label><input id="aName" maxlength="32" placeholder="Görünecek ad" required></div>` : ""}
       ${t !== "guest" ? `<div class="field"><label>E-posta</label><input id="aEmail" type="email" placeholder="ornek@mail.com" required></div>` : ""}
       ${t !== "guest" ? `<div class="field"><label>Şifre</label><input id="aPass" type="password" placeholder="En az 6 karakter" required></div>` : ""}
       <button class="btn primary" type="submit">${t === "login" ? "Giriş yap" : t === "register" ? "Hesap oluştur" : "Devam et"}</button>
@@ -549,6 +835,10 @@ function requireAuthAndGo(catId) {
     toast("Konu açmak için giriş yap ya da misafir olarak devam et.", true);
     return;
   }
+  if (isBanned()) {
+    toast("Hesabın askıya alındı; yeni konu açamazsın.", true);
+    return;
+  }
   location.hash = "#/yeni" + (catId ? "/" + encodeURIComponent(catId) : "");
 }
 
@@ -579,6 +869,7 @@ document.addEventListener("click", async ev => {
       toast("Yanıt silindi.");
     } else if (act === "quote") {
       ev.preventDefault();
+      if (isBanned()) return toast("Hesabın askıya alındı; yanıt yazamazsın.", true);
       const r = state.replies.find(x => x.id === el.dataset.id);
       const ta = document.getElementById("replyBody");
       if (!r || !ta) return;
