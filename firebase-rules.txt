@@ -67,7 +67,11 @@ service cloud.firestore {
             && request.resource.data.name.size() >= 2
             && request.resource.data.name.size() <= 40
             && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['name', 'bio', 'avatar', 'location', 'website', 'signature', 'updatedAt', 'topicCount', 'replyCount']));
+              .hasOnly(['name', 'bio', 'avatar', 'location', 'website', 'signature', 'updatedAt', 'topicCount', 'replyCount']))
+        // Moderatörler sildikleri içeriğin sayaçlarını düşebilsin (yalnızca sayaçlar)
+        || (isMod()
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['topicCount', 'replyCount', 'updatedAt']));
       allow delete: if isAdmin();
     }
 

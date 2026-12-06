@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>İndir — DonanımAvcısı</title>
+<meta name="description" content="DonanımAvcısı uygulamaları: Windows, Android, macOS ve Linux sürümlerini indir.">
+<meta name="theme-color" content="#0a0610">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="images/favicon.png">
+<link rel="apple-touch-icon" href="images/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DonanımAvcısı">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="news-body">
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="index.html"><img class="brand-logo" src="images/logo.png" alt="">Donanım<span>Avcısı</span></a>
+    <nav class="nav" id="nav" aria-label="Ana menü">
+      <a href="index.html">Haberler</a>
+      <a href="forum.html">Forum</a>
+      <a href="indir.html" class="on">İndir</a>
+    </nav>
+    <span class="grow"></span>
+    <a class="btn ghost sm" href="index.html">Siteye dön</a>
+  </div>
+</header>
+<main class="wrap">
+  <section class="dl-hero">
+    <span class="dl-eyebrow">Uygulamalar · v1.0.0</span>
+    <h1>DonanımAvcısı'nı <span>indir</span></h1>
+    <p>Windows, Android, macOS ve Linux için. Masaüstü sürümleri siteyi kendi penceresinde açar; haberler ve forum her zaman güncel kalır, ayrı güncelleme gerekmez.</p>
+  </section>
+
+  <section class="dl-grid">
+    <article class="dl-card" id="windows">
+      <div class="dl-head">
+        <span class="dl-badge">WIN</span>
+        <div><h2>Windows</h2><span class="dl-meta">Windows 10/11 · 1,2 MB</span></div>
+      </div>
+      <p>WebView2 tabanlı masaüstü uygulaması. Kurulum sihirbazı yok; ilk açılışta kendini <code>%LOCALAPPDATA%\DonanımAvcısı</code> klasörüne kurar ve açılır.</p>
+      <a class="btn primary" href="downloads/DonanimAvcisi.exe" download>Windows için indir (.exe)</a>
+      <details class="dl-help">
+        <summary>Kurulum notları</summary>
+        <ul>
+          <li>İkinci kez açıldığında yeni kopya başlatmaz, açık pencereyi kullanır.</li>
+          <li>İmzasız olduğu için SmartScreen "Bilinmeyen yayıncı" uyarısı verebilir: <b>Ek bilgi → Yine de çalıştır</b>.</li>
+          <li>İnternet bağlantısı gerekir; içerik canlı siteden gelir.</li>
+          <li>Kaldırmak için: <code>%LOCALAPPDATA%\DonanımAvcısı</code> klasörünü sil.</li>
+        </ul>
+      </details>
+    </article>
+
+    <article class="dl-card" id="android">
+      <div class="dl-head">
+        <span class="dl-badge">APK</span>
+        <div><h2>Android</h2><span class="dl-meta">Android · 3,6 MB</span></div>
+      </div>
+      <p>Tam ekran forum uygulaması. APK dosyasını telefona indirip açarak kurabilirsin; Play Store gerekmez.</p>
+      <a class="btn primary" href="donanimavcisi.apk" download>Android için indir (.apk)</a>
+      <details class="dl-help">
+        <summary>Kurulum notları</summary>
+        <ul>
+          <li>Kurulum sırasında "Bilinmeyen kaynaklara izin ver" istenirse onayla.</li>
+          <li>Kurulumdan sonra uygulama simgesi ana ekrana gelir.</li>
+          <li>Eski sürüm kuruluyse üzerine yazmak için aynı imzalı APK kullanılmalıdır.</li>
+        </ul>
+      </details>
+    </article>
+
+    <article class="dl-card" id="macos">
+      <div class="dl-head">
+        <span class="dl-badge">MAC</span>
+        <div><h2>macOS</h2><span class="dl-meta">macOS 10.13+ · .tar.gz · 0,5 MB</span></div>
+      </div>
+      <p>Hafif başlatıcı: siteyi Chrome, Edge, Brave veya Chromium'un uygulama penceresinde açar; bunlar yoksa varsayılan tarayıcıda açılır.</p>
+      <a class="btn primary" href="downloads/DonanimAvcisi-macOS.tar.gz" download>macOS için indir</a>
+      <details class="dl-help">
+        <summary>Kurulum notları</summary>
+        <ul>
+          <li>Arşivi çıkar, <b>DonanimAvcisi.app</b> dosyasını Uygulamalar klasörüne sürükle.</li>
+          <li>İlk açılışta uygulamaya sağ tık → <b>Aç</b> (imzasız uygulama uyarısı için).</li>
+          <li>"Hasarlı" uyarısı alırsan Terminal'de: <code>xattr -dr com.apple.quarantine /Applications/DonanimAvcisi.app</code></li>
+          <li>Daha sorunsuz yol: siteyi Chrome/Edge ile açıp adres çubuğundan <a href="#pwa">uygulama olarak yükle</a>.</li>
+        </ul>
+      </details>
+    </article>
+
+    <article class="dl-card" id="linux">
+      <div class="dl-head">
+        <span class="dl-badge">LIN</span>
+        <div><h2>Linux</h2><span class="dl-meta">x86_64 · .tar.gz · 0,5 MB</span></div>
+      </div>
+      <p>Hafif başlatıcı: siteyi Chrome, Chromium, Edge, Brave veya Vivaldi'nin uygulama penceresinde açar; yoksa varsayılan tarayıcıyı kullanır.</p>
+      <a class="btn primary" href="downloads/DonanimAvcisi-Linux.tar.gz" download>Linux için indir</a>
+      <details class="dl-help">
+        <summary>Kurulum notları</summary>
+        <ul>
+          <li>Arşivi çıkar, klasörde terminal aç ve <code>bash install.sh</code> çalıştır.</li>
+          <li>Uygulama menüsüne "DonanımAvcısı" eklenir; terminalden <code>donanimavcisi</code> ile de açılır.</li>
+          <li>Kurulum yapmadan denemek için: <code>bash donanimavcisi.sh</code></li>
+        </ul>
+      </details>
+    </article>
+  </section>
+
+  <section class="dl-panel" id="pwa">
+    <h2>Dosya indirmeden uygulama olarak kur</h2>
+    <p>Site kurulabilir bir web uygulamasıdır (PWA). Bu yol masaüstünde ve telefonda gerçek bir uygulama simgesi oluşturur; güncellemeler otomatik gelir.</p>
+    <div class="dl-steps">
+      <div>
+        <b>Windows / macOS / Linux</b>
+        <ol>
+          <li>Siteyi Chrome veya Edge ile aç.</li>
+          <li>Adres çubuğundaki "Uygulamayı yükle" simgesine bas.</li>
+          <li>"Yükle"yi onayla; uygulama menüde görünür.</li>
+        </ol>
+      </div>
+      <div>
+        <b>Android</b>
+        <ol>
+          <li>Chrome ile siteyi aç.</li>
+          <li>Menüden "Uygulamayı yükle" ya da "Ana ekrana ekle" seç.</li>
+        </ol>
+      </div>
+      <div>
+        <b>iPhone / iPad</b>
+        <ol>
+          <li>Safari ile siteyi aç.</li>
+          <li>Paylaş menüsünden "Ana Ekrana Ekle" seç.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <p class="dl-note">Dosyalar GitHub Pages üzerinden sunulur. Masaüstü sürümleri canlı siteyi gösterdiği için güncelleme gerektirmez.</p>
+</main>
+<footer class="foot"><div class="wrap"><div class="row">
+  <span><b>DonanımAvcısı</b> — herkesin paylaştığı teknoloji topluluğu</span>
+  <span class="grow"></span>
+  <a href="index.html">Haberler</a>
+  <a href="forum.html">Forum</a>
+  <a href="forum.html#/uyeler">Üyeler</a>
+  <a href="forum.html#/kurallar">Kurallar</a>
+  <span>© 2026</span>
+</div></div></footer>
+</body>
+</html>

@@ -33,6 +33,19 @@ Site kurulabilir bir PWA'dır: `manifest.json`, `sw.js` ve `images/icon-*.png` b
 4. Zip içindeki `.apk` doğrudan telefona kurulabilir, `.aab` Play Store içindir.
 5. Adres çubuğu olmadan tam ekran için PWABuilder'ın verdiği `assetlinks.json` dosyasını alan adının kökünde yayınla: `https://KULLANICI.github.io/.well-known/assetlinks.json`. Bu adres proje klasörünün altında olmadığı için `KULLANICI.github.io` adlı ayrı bir depo gerekir; o depoya `.nojekyll` eklemeyi unutma.
 
+### İndirme sayfası ve masaüstü sürümleri
+
+`indir.html`, uygulamaları tek sayfada listeler:
+
+| Dosya | Platform | Not |
+| --- | --- | --- |
+| `downloads/DonanimAvcisi.exe` | Windows 10/11 | Tek dosyalık kurucu; ilk açılışta `%LOCALAPPDATA%\DonanımAvcısı` altına kurar. WebView2 Runtime gerekir. |
+| `donanimavcisi.apk` | Android | PWABuilder ile üretilmiş imzalı APK. |
+| `downloads/DonanimAvcisi-macOS.tar.gz` | macOS | `DonanimAvcisi.app` başlatıcısı; siteyi Chrome/Edge uygulama penceresinde açar. |
+| `downloads/DonanimAvcisi-Linux.tar.gz` | Linux | Başlatıcı + `install.sh`; uygulama menüsüne kısayol ekler. |
+
+macOS/Linux paketleri hafif başlatıcıdır (tarayıcı motorunu kullanır). Gerçek uygulama kurulumu için Chrome/Edge'deki PWA **Uygulamayı yükle** akışı önerilir. Masaüstü sürümleri canlı siteyi gösterdiği için içerik güncellemesi gerektirmez.
+
 ## Firebase kurulumu (çok kullanıcılı forum için)
 
 Demo modu yalnızca tek tarayıcıda çalışır. Herkesin paylaşım yapabilmesi için Firebase gerekir (ücretsiz Spark planı yeterlidir).

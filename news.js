@@ -35,7 +35,7 @@ function siteHref(v) {
   if (!s) return "";
   if (s.startsWith("#/")) return s;
   if (httpUrl(s)) return s;
-  if (/^[a-z0-9._/-]+\.(html?|apk|zip|rar|7z|pdf)(#\S*)?$/i.test(s) && !s.startsWith("/")) return s;
+  if (/^[a-z0-9._/-]+\.(html?|apk|zip|rar|7z|pdf|exe|msi|dmg|appimage|gz)(#\S*)?$/i.test(s) && !s.startsWith("/")) return s;
   return "";
 }
 
@@ -47,7 +47,9 @@ function navItems() {
   const list = arr
     .map(x => ({ label: String((x && x.label) || "").trim(), href: siteHref(x && x.href) }))
     .filter(x => x.label && x.href);
-  return list.length ? list : DA.defaults.site.newsNavLinks;
+  if (!list.length) return DA.defaults.site.newsNavLinks;
+  if (!list.some(x => /indir\.html/i.test(x.href))) list.push({ label: "İndir", href: "indir.html" });
+  return list;
 }
 
 function renderNav() {

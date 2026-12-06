@@ -104,28 +104,31 @@
     newsHeading: "Son haberler",
     newsNavLinks: [
       { label: "Haberler", href: "index.html" },
-      { label: "Forum", href: "forum.html" }
+      { label: "Forum", href: "forum.html" },
+      { label: "İndir", href: "indir.html" }
     ],
     navLinks: [
       { label: "Haberler", href: "index.html" },
       { label: "Forum", href: "#/" },
       { label: "Üyeler", href: "#/uyeler" },
       { label: "Teknoloji", href: "#/sayfa/teknoloji" },
-      { label: "Kurallar", href: "#/kurallar" }
+      { label: "Kurallar", href: "#/kurallar" },
+      { label: "İndir", href: "indir.html" }
     ],
     announcement: { enabled: false, text: "" },
     promo: {
       enabled: true,
-      title: "DonanımAvcısı Android'de",
-      text: "Forum artık cebinde: APK'yı indir, kur ve tam ekran kullan.",
-      label: "APK indir",
-      url: "donanimavcisi.apk"
+      title: "DonanımAvcısı uygulamaları",
+      text: "Windows, Android, macOS ve Linux sürümleri hazır.",
+      label: "Uygulamaları gör",
+      url: "indir.html"
     },
     footerText: "herkesin paylaştığı teknoloji topluluğu",
     footerLinks: [
       { label: "Haberler", href: "index.html" },
       { label: "Üyeler", href: "#/uyeler" },
-      { label: "Kurallar", href: "#/kurallar" }
+      { label: "Kurallar", href: "#/kurallar" },
+      { label: "İndir", href: "indir.html" }
     ],
     rulesTitle: "Forum kuralları",
     rulesText: "",
